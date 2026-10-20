@@ -109,7 +109,7 @@ impl GmailApi {
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(HTTP_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Flectar-Mail/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::brand::USER_AGENT)
             .build()
             .map_err(|error| CoreError::Network(error.to_string()))?;
         Ok(Self { http, ctx, account })
@@ -339,7 +339,7 @@ impl GmailApi {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let boundary = format!("flectar_{:016x}_{}", rand::random::<u64>(), now_ms());
+        let boundary = format!("hermes_{:016x}_{}", rand::random::<u64>(), now_ms());
         let body = build_batch_body(ids, &boundary);
         for attempt in 0..2 {
             let token = self.token().await?;
@@ -833,7 +833,7 @@ fn build_batch_body(ids: &[String], boundary: &str) -> String {
     for (index, id) in ids.iter().enumerate() {
         output.push_str("--");
         output.push_str(boundary);
-        output.push_str("\r\nContent-Type: application/http\r\nContent-ID: <flectar-");
+        output.push_str("\r\nContent-Type: application/http\r\nContent-ID: <hermes-");
         output.push_str(&index.to_string());
         output.push_str(">\r\n\r\nGET /gmail/v1/users/me/messages/");
         output.push_str(&urlencode(id));
@@ -3924,7 +3924,7 @@ mod tests {
         let body = build_batch_body(&["a/b".into(), "two".into()], "boundary");
         assert!(body.contains("messages/a%2Fb?format=metadata"));
         assert!(body.contains("metadataHeaders=List-Unsubscribe-Post"));
-        assert!(body.contains("Content-ID: <flectar-1>"));
+        assert!(body.contains("Content-ID: <hermes-1>"));
         assert!(body.ends_with("--boundary--\r\n"));
     }
 

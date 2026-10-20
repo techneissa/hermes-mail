@@ -166,7 +166,7 @@ pub async fn post_one_click(url: &str) -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
-        .user_agent(concat!("flectar-mail/", env!("CARGO_PKG_VERSION")));
+        .user_agent(crate::brand::USER_AGENT);
     if let Some(host) = resolve_host {
         client = client.resolve(&host, addresses[0]);
     }

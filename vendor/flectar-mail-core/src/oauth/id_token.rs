@@ -496,7 +496,7 @@ fn oidc_http_client() -> Result<&'static reqwest::Client> {
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Flectar-Mail/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::brand::USER_AGENT)
             .build()
             .map_err(|error| format!("identity HTTP client configuration failed: {error}"))
     });

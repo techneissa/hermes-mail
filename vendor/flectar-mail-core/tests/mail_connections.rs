@@ -926,7 +926,7 @@ async fn smtp_sent_policy(provider: Provider, policy: SentCopyPolicy, expected_a
         .unwrap()
         .unwrap();
     assert!(message.contains("Subject: Independent SMTP dispatch"));
-    assert!(message.contains("X-Flectar-Submission-ID:"));
+    assert!(message.contains("X-Hermes-Submission-ID:"));
     assert!(message.contains("The IMAP actor is intentionally offline."));
 
     core.db

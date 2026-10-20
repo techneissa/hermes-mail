@@ -175,7 +175,7 @@ async fn push_dirty(db: &Db, transport: &dyn Transport, account_id: i64) -> Resu
             .read(move |conn| repo::carddav::contact(conn, contact_id))
             .await?
             .ok_or_else(|| super::err("contact no longer exists"))?;
-        let body = vcard::update(&object.vcard_raw, &record, &format!("flectar-{contact_id}"));
+        let body = vcard::update(&object.vcard_raw, &record, &format!("hermes-{contact_id}"));
         vcard::ensure_size(&body)?;
         let headers = if object.remote_exists {
             let etag = object.etag.as_deref().ok_or_else(|| {

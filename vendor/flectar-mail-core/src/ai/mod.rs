@@ -280,7 +280,7 @@ fn ai_http_client() -> Result<&'static reqwest::Client> {
             reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("Flectar-Mail/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::brand::USER_AGENT)
                 .build()
                 .map_err(|error| format!("AI HTTP client configuration failed: {error}"))
         });

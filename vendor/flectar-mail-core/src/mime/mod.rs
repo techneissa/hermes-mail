@@ -8,7 +8,7 @@ use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 
 /// Retains our submission identity when a provider replaces Message-ID.
-pub const SUBMISSION_ID_HEADER: &str = "X-Flectar-Submission-ID";
+pub const SUBMISSION_ID_HEADER: &str = "X-Hermes-Submission-ID";
 
 #[derive(Debug, Clone, Default)]
 pub struct ParsedHeaders {

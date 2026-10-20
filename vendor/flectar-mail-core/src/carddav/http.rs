@@ -71,7 +71,7 @@ impl HttpTransport {
         let origin = base.origin();
         let redirect_origin = origin.clone();
         let client = reqwest::Client::builder()
-            .user_agent("flectar-mail-carddav/0.1")
+            .user_agent(crate::brand::USER_AGENT)
             .timeout(std::time::Duration::from_secs(45))
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= 5 {

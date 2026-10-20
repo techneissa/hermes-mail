@@ -231,7 +231,7 @@ async fn imported_certificate_connection(
         if starttls {
             let greeting = read_smtp_response(&mut tcp, "greeting").await?;
             expect_smtp_status(&greeting, "220", "greeting")?;
-            tcp.write_all(b"EHLO flectar.local\r\n")
+            tcp.write_all(b"EHLO localhost\r\n")
                 .await
                 .map_err(|error| CoreError::Smtp(format!("SMTP EHLO: {error}")))?;
             let capabilities = read_smtp_response(&mut tcp, "EHLO").await?;

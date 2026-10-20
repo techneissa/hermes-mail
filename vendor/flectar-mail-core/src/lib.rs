@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod ai;
 pub mod autolabel;
+pub mod brand;
 pub mod caldav;
 pub mod calendar;
 pub mod carddav;
@@ -4540,7 +4541,7 @@ impl Core {
             }
         }
 
-        let uid = format!("{}-{}@flectar-mail", now_ms(), crate::mime::rand_token());
+        let uid = format!("{}-{}@{}", now_ms(), crate::mime::rand_token(), crate::brand::UID_DOMAIN);
         let attendees: Vec<EventAttendee> = args
             .attendees
             .iter()
@@ -5622,7 +5623,7 @@ impl Core {
         if prompt.is_empty() {
             return Ok(AiAutomationPlan {
                 issues: vec![
-                    "Describe the emails to match and what Flectar Mail should do.".into(),
+                    "Describe the emails to match and what Hermes Mail should do.".into(),
                 ],
                 ..AiAutomationPlan::default()
             });
