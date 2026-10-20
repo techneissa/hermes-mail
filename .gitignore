@@ -1,0 +1,34 @@
+# Build output
+/target/
+/app/build/
+/app/*.xcodeproj/
+/app/Generated/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.DS_Store
+
+# Local signing identity (scripts/sign-local.sh); keep it across `just clean`.
+/.signing/
+
+# Agent instructions, plans and notes stay local.
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/.cursorrules
+/.claude/
+/docs/agent/
+*.plan.md
+PLAN*.md
+ROADMAP*.md
+TODO*.md
+NOTES*.md
+CHECKLIST*.md
+
+# Secrets and personal configuration
+.env
+.env.*
+*.local.xcconfig
+/config/local/
+*.p12
+*.mobileprovision

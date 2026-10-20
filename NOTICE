@@ -1,0 +1,18 @@
+Hermes Mail
+Copyright (C) 2026 the Hermes Mail authors
+
+Hermes Mail is based on Flectar Mail (https://github.com/flectar/mail).
+It is not produced, sponsored, or supported by Flectar.
+
+vendor/flectar-mail-core/ is a copy of the `flectar-mail-core` crate from
+Flectar Mail, copyright the Flectar Mail authors, licensed under the GNU Affero
+General Public License, version 3 only. Its licence and licensing notes are
+kept unchanged in vendor/flectar-mail-core/LICENSE and LICENSING.md. The
+upstream commit and every change Hermes makes to that copy are listed in
+vendor/flectar-mail-core/UPSTREAM.md.
+
+"Flectar" and "Flectar Mail" are trademarks of Flectar. Hermes Mail uses them
+only to state where its code comes from.
+
+Hermes Mail as a whole is licensed under the GNU Affero General Public License,
+version 3 only. See LICENSE.
