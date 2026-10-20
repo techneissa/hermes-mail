@@ -11,8 +11,8 @@ behind each lower corner. The original cream background is unchanged.
 - `09d-gold-seal`: as 09a, with a gold seal.
 - `09e-wine-seal`: as 09a, with a wine-red seal.
 
-`contact-sheet.png`: 06 first, then 09a–09e, on light and on dark.
-Source: `src/build.py`. `python3 src/build.py [a b c d e]` rebuilds.
+Only the chosen icon's files are kept; `python3 src/build.py [a b c d e]` renders the others again
+from `src/build.py`.
 
 ## The app icon
 
