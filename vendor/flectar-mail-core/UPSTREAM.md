@@ -23,7 +23,18 @@ git log --oneline -- vendor/flectar-mail-core
 
 Keep this list in step with those commits.
 
-(none yet)
+- **Hermes product identifiers.** `src/brand.rs` holds the name, user agent,
+  iCalendar PRODID and slug; the IMAP `ID`, every HTTP client, MIME
+  boundaries, event and vCard UIDs, database file names (`mail.db`,
+  `calendar.db`, `files.db`) and DB thread names use it. The submission-id
+  header on sent mail is `X-Hermes-Submission-ID`. Unchanged on purpose:
+  auto-label keywords (`FlectarMailAuto*`, local database keys never sent to
+  a server), the snapshot format tag, upstream's env var names, and the
+  desktop keychain store in `accounts/credentials/system.rs` (Hermes injects
+  its own store, so that code never runs).
+- **Named missing-credential error.** `CoreError::missing_credential()` and
+  `is_missing_credential()` replace the bare `"no stored credential"` string
+  check in `oauth/tokens.rs`, so host credential stores can return it.
 
 ## Updating
 

@@ -1,0 +1,28 @@
+[workspace]
+members = ["vendor/flectar-mail-core", "crates/hermes-ffi", "crates/uniffi-bindgen"]
+resolver = "3"
+
+# The vendored core inherits these through `workspace = true`. Keep them equal
+# to upstream's root manifest (see vendor/flectar-mail-core/UPSTREAM.md).
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.dev]
+debug = 1
+
+# Optimise dependencies in dev builds: SQLite, TLS and MIME parsing are
+# painfully slow unoptimised, and they rarely change.
+[profile.dev.package."*"]
+opt-level = 2
