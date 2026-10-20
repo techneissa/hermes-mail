@@ -23,16 +23,15 @@ private struct SignInSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Application (client) ID", text: $microsoftId,
-                          prompt: Text("00000000-0000-0000-0000-000000000000"))
+                TextField("Application (client) ID", text: $microsoftId, prompt: Text("Not set"))
             } header: {
                 Text("Microsoft (Outlook.com, Hotmail)")
             } footer: {
-                Text("From Hermes's app registration in Microsoft Entra. Redirect URI: http://localhost (Mobile and desktop applications).")
+                Text("Register Hermes in Microsoft Entra first, then paste the ID it gives you.")
                     .foregroundStyle(.secondary)
             }
             Section {
-                TextField("Client ID", text: $googleId, prompt: Text("….apps.googleusercontent.com"))
+                TextField("Client ID", text: $googleId, prompt: Text("Not set"))
                 SecureField("Client secret", text: $googleSecret)
             } header: {
                 Text("Google (optional; Gmail also works with an app password)")
