@@ -135,6 +135,16 @@ impl HermesCore {
         .await
     }
 
+    /// The OAuth client IDs set with `set_oauth_apps` (empty when unset).
+    pub async fn oauth_apps(&self) -> Result<OAuthApps, HermesError> {
+        let core = self.core.clone();
+        let settings = on_runtime(async move { core.get_settings().await }).await?;
+        Ok(OAuthApps {
+            google_client_id: settings.google_client_id,
+            microsoft_client_id: settings.ms_client_id,
+        })
+    }
+
     /// Run the browser sign-in for Gmail or Microsoft and add the account.
     pub async fn add_oauth_account(
         &self,

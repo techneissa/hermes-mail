@@ -131,6 +131,13 @@ impl From<PasswordAccount> for models::AddPasswordAccountArgs {
     }
 }
 
+/// Hermes's own OAuth app registrations. Client IDs are not secrets.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OAuthApps {
+    pub google_client_id: String,
+    pub microsoft_client_id: String,
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Folder {
     pub id: i64,
