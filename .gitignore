@@ -11,8 +11,7 @@ DerivedData/
 # Local signing identity (scripts/sign-local.sh); keep it across `just clean`.
 /.signing/
 
-# Agent tool state. AGENTS.md, CLAUDE.md and docs/agent/ are tracked in this
-# private repo and dropped from the public export (.publish/exclude.txt).
+# Agent tool state
 /.claude/*
 !/.claude/skills/
 /.codex/
