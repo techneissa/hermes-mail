@@ -50,5 +50,5 @@ Message HTML renders in `WKWebView` with content JavaScript off, a non-persisten
 
 - Passwords and tokens are typed into the app's account sheet and go to the Keychain through the core. Agents never ask for one in chat.
 - This repo, its issues and its PRs are public: no names, addresses, home paths, account data or credentials in any file, commit, issue or PR. Secrets are never tracked.
-- Tests and screenshots use generated mail only: a throwaway profile (`HERMES_PROFILE_DIR`) and `just dev-mail`, never a real account or inbox.
+- Tests, and every screenshot or recording in the repo, an issue, a PR or a comment, use generated mail only: a throwaway profile (`HERMES_PROFILE_DIR`) and `just dev-mail`. Never show a real inbox, account, address, sender, subject or message.
 - Releases wait for techneissa.
