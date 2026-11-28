@@ -477,7 +477,7 @@ async fn connect(
             ConnectionSecurity::Tls => (tls_handshake(cfg, tcp).await?, b"".as_slice()),
             ConnectionSecurity::Starttls => (
                 start_tls(cfg, tcp).await?,
-                b"220 Flectar STARTTLS ready\r\n".as_slice(),
+                b"220 Hermes STARTTLS ready\r\n".as_slice(),
             ),
             ConnectionSecurity::None => (MailStream::Plain(tcp), b"".as_slice()),
         };

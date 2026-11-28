@@ -3803,7 +3803,7 @@ impl Core {
         // Leave Flectar Mail Sync first: deleting accounts, templates and
         // settings while it runs would delete them on every device.
         if let Err(error) = self.device_sync_leave_for_reset().await {
-            tracing::warn!(%error, "could not turn Flectar Mail Sync off");
+            tracing::warn!(%error, "could not turn device sync off");
         }
         let account_ids = self
             .db

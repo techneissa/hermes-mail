@@ -32,6 +32,7 @@ impl OneDrive {
     pub(super) fn new(owner: Owner, api: &str, token: String) -> Result<Self> {
         Ok(Self {
             http: crate::net::proxy::http_builder(owner)
+                .user_agent(crate::brand::USER_AGENT)
                 .connect_timeout(Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

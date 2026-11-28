@@ -27,9 +27,9 @@ Keep this list in step with those commits.
 
 - **Hermes product identifiers.** `src/brand.rs` holds the name, user
   agents, iCalendar PRODID and slug. The IMAP `ID` and pre-login CAPABILITY
-  tag, every HTTP client (including the Gmail API's gzip agent, autoconfig,
-  translation and Nextcloud links), MIME and Gmail batch boundaries, the
-  read-receipt `Reporting-UA`, the SMTP `EHLO` name (`localhost`), the
+  tag, every HTTP client the core builds (including the Gmail API's gzip
+  agent, autoconfig, translation, Nextcloud, Google Drive and OneDrive links), MIME and Gmail batch boundaries, the
+  read-receipt `Reporting-UA`, the in-memory STARTTLS greeting, the
   server-side Sieve script name and header, event UIDs, the signature layout
   class, database file names (`mail.db`, `calendar.db`, `files.db`), DB
   thread names, the OAuth loopback page and user-facing messages use it. The
@@ -40,7 +40,14 @@ Keep this list in step with those commits.
   WebDAV property namespace (`urn:flectar:files`; Hermes has no files
   feature), upstream's env var names, test fixtures, and the desktop keychain
   and sealed-file stores in `accounts/credentials/` (Hermes injects its own
-  store, so that code never runs).
+  store, so that code never runs). The stored Google token marker
+  `flectar-platform-google-v1:` stays: it is local and Hermes's Gmail uses
+  an app password. The SMTP `EHLO` name stays `localhost` as before (it names
+  no device and no product). Not branded: JMAP sessions send jmap-client's
+  own `jmap-client/<version>` agent, and JMAP discovery and the files
+  transport send none. Before AI sorting is exposed, rename the
+  `FlectarMailAuto*` keywords: label keywords can be written to the server
+  as IMAP keywords.
 - **Named missing-credential error.** `CoreError::missing_credential()` and
   `is_missing_credential()` replace the bare `"no stored credential"` string
   checks in `accounts/credentials.rs` and `accounts/credentials/migrating.rs`,
@@ -51,8 +58,8 @@ Keep this list in step with those commits.
   `device_sync_e2e` and `protected_shared_send` tests are deleted. A feature
   flag would not do: Cargo fetches optional git dependencies to resolve the
   lockfile even with the feature off. `src/device_sync.rs` gives the rest of
-  the core what it calls, each as upstream behaves with sync off; `lib.rs`
-  and `events.rs` stay unchanged. The sync tables still come from upstream's
+  the core what it calls, each as upstream behaves with sync off; the cut
+  leaves `lib.rs` and `events.rs` alone. The sync tables still come from upstream's
   migrations and stay empty.
 
 ## Updating

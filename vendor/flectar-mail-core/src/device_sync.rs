@@ -1,7 +1,7 @@
 //! Hermes patch: Flectar Mail Sync is cut from this build.
 //!
 //! Upstream's `src/device_sync/` syncs the app's setup between a user's
-//! devices through Flectar's server (`mail-sync.flectar.com` by default) and
+//! devices through Flectar's server and
 //! needs two crates fetched from Flectar's GitHub. Hermes builds neither and
 //! never contacts that server. This file replaces the module with what the
 //! rest of the core calls, each behaving as upstream's does while sync is off
