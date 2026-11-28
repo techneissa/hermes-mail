@@ -75,7 +75,20 @@ pub enum CoreError {
     Other(String),
 }
 
+const MISSING_CREDENTIAL: &str = "no stored credential";
+
 impl CoreError {
+    /// Hermes patch: the error a [`CredentialStore`](crate::accounts::credentials::CredentialStore)
+    /// returns for an empty slot. Token refresh tells a missing secret from
+    /// other auth failures by this value, so host-provided stores must use it.
+    pub fn missing_credential() -> Self {
+        CoreError::Auth(MISSING_CREDENTIAL.into())
+    }
+
+    pub fn is_missing_credential(&self) -> bool {
+        matches!(self, CoreError::Auth(message) if message == MISSING_CREDENTIAL)
+    }
+
     /// Stable, language-agnostic token identifying the error variant. A UI may
     /// map this to localized copy; the human-readable display string remains a
     /// fallback.

@@ -91,7 +91,7 @@ impl CredentialStore for MigratingCredentialStore {
 }
 
 fn is_absent(error: &CoreError) -> bool {
-    matches!(error, CoreError::Auth(message) if message == "no stored credential")
+    error.is_missing_credential()
 }
 
 #[cfg(test)]
