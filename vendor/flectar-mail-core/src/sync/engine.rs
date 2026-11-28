@@ -5741,7 +5741,7 @@ mod sent_identity_tests {
 
     #[tokio::test]
     async fn sent_sync_uses_submission_identity_and_never_subject_time() {
-        for marker in ["", "X-Flectar-Submission-ID: submission@test.dev\r\n"] {
+        for marker in ["", "X-Hermes-Submission-ID: submission@test.dev\r\n"] {
             let (_temp, core, config, action) = local_outgoing().await;
             let folder = core
                 .db
@@ -5808,7 +5808,7 @@ mod sent_identity_tests {
             .unwrap();
         let header = FetchedHeader {
             uid: 99, flags: Default::default(), internal_date_ms: None, size: None,
-            header_bytes: b"Message-ID: <rewritten@server>\r\nX-Flectar-Submission-ID: submission@test.dev\r\nSubject: Status\r\n\r\n".to_vec(),
+            header_bytes: b"Message-ID: <rewritten@server>\r\nX-Hermes-Submission-ID: submission@test.dev\r\nSubject: Status\r\n\r\n".to_vec(),
             has_attachments: false, mime_plan: None,
         };
         store_headers(

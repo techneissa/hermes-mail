@@ -100,17 +100,17 @@ async fn scripts_are_listed_read_stored_and_activated_over_tls() {
     steps.extend([
         reply(
             "LISTSCRIPTS",
-            "\"roundcube\" ACTIVE\r\n{12}\r\nflectar-mail\r\nOK\r\n",
+            "\"roundcube\" ACTIVE\r\n{11}\r\nhermes-mail\r\nOK\r\n",
         ),
         reply(
             "GETSCRIPT \"roundcube\"",
             "{19}\r\nrequire \"fileinto\";\r\nOK\r\n",
         ),
         reply(
-            "PUTSCRIPT \"flectar-mail\"",
+            "PUTSCRIPT \"hermes-mail\"",
             "OK (WARNINGS) \"line 2: :days is clamped to 7\"\r\n",
         ),
-        reply("SETACTIVE \"flectar-mail\"", "OK \"activated\"\r\n"),
+        reply("SETACTIVE \"hermes-mail\"", "OK \"activated\"\r\n"),
         reply("LOGOUT", "OK \"Bye\"\r\n"),
     ]);
     let (port, received) = server(steps).await;
@@ -128,7 +128,7 @@ async fn scripts_are_listed_read_stored_and_activated_over_tls() {
                 active: true,
             },
             Script {
-                name: "flectar-mail".into(),
+                name: "hermes-mail".into(),
                 active: false,
             },
         ]
@@ -140,13 +140,13 @@ async fn scripts_are_listed_read_stored_and_activated_over_tls() {
     let script = "require \"vacation\";\r\nvacation :days 9 \"Away\";\r\n";
     assert_eq!(
         session
-            .put_script("flectar-mail", script)
+            .put_script("hermes-mail", script)
             .await
             .unwrap()
             .as_deref(),
         Some("line 2: :days is clamped to 7")
     );
-    session.set_active("flectar-mail").await.unwrap();
+    session.set_active("hermes-mail").await.unwrap();
     session.logout().await.unwrap();
 
     let received = received.lock().unwrap().clone();
@@ -155,7 +155,7 @@ async fn scripts_are_listed_read_stored_and_activated_over_tls() {
     assert_eq!(received[1], format!("AUTHENTICATE \"PLAIN\" \"{plain}\""));
     assert_eq!(
         received[4],
-        format!("PUTSCRIPT \"flectar-mail\" {{{}+}}\n{script}", script.len())
+        format!("PUTSCRIPT \"hermes-mail\" {{{}+}}\n{script}", script.len())
     );
 }
 
@@ -168,7 +168,7 @@ async fn refusals_carry_their_code_and_text() {
     ));
     let (port, _) = server(steps).await;
     let mut session = signed_in_session(port).await;
-    let refused = session.put_script("flectar-mail", "keep;").await;
+    let refused = session.put_script("hermes-mail", "keep;").await;
     match refused {
         Err(Error::Refused {
             command: "PUTSCRIPT",

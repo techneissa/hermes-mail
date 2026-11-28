@@ -337,7 +337,7 @@ pub fn build_put_body(row: &SyncRow, self_email: Option<&str>) -> String {
     push_prop(
         &mut out,
         "PRODID",
-        "-//FlectarMail//FlectarMail Calendar//EN",
+        crate::brand::ICAL_PRODID,
     );
     push_prop(&mut out, "VERSION", "2.0");
     push_prop(&mut out, "BEGIN", "VEVENT");

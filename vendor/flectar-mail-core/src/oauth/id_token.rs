@@ -499,7 +499,7 @@ fn oidc_http_client() -> Result<reqwest::Client> {
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("Flectar-Mail/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::brand::USER_AGENT)
         });
     HTTP.get(crate::net::proxy::Owner::App).map_err(|error| {
         CoreError::Network(format!(

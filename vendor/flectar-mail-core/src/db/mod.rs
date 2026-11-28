@@ -101,7 +101,7 @@ fn spawn_conn_thread(
         configure_query_connection(&conn, kind)?;
     }
     std::thread::Builder::new()
-        .name(format!("flectar-mail-db-{name}"))
+        .name(format!("{}-db-{name}", crate::brand::SLUG))
         .spawn(move || {
             let mut connection = Some(conn);
             while let Some(command) = rx.blocking_recv() {

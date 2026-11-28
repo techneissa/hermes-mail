@@ -56,7 +56,7 @@ async fn independent_store_migrates_legacy_settings_and_recovers_uncertain_jobs(
         operations.iter().find(|o| o.id == running).unwrap().state,
         "uncertain"
     );
-    assert!(root.path().join("flectar-files.db").exists());
+    assert!(root.path().join("files.db").exists());
     let tables=core.files_db.read(|c|Ok(c.query_row("SELECT count(*) FROM sqlite_master WHERE name IN ('messages','attachments','calendar_events')",[],|r|r.get::<_,i64>(0))?)).await.unwrap();
     assert_eq!(tables, 0);
 }

@@ -192,11 +192,7 @@ impl GmailApi {
             // user agent too. Every body read here is bounded after
             // decompression.
             .gzip(true)
-            .user_agent(concat!(
-                "Flectar-Mail/",
-                env!("CARGO_PKG_VERSION"),
-                " (gzip)"
-            ))
+            .user_agent(crate::brand::USER_AGENT_GZIP)
             .build()
             .map_err(|error| CoreError::Network(error.to_string()))?;
         Ok(Self {
@@ -521,7 +517,7 @@ impl GmailApi {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let boundary = format!("flectar_{:016x}_{}", rand::random::<u64>(), now_ms());
+        let boundary = format!("hermes_{:016x}_{}", rand::random::<u64>(), now_ms());
         let body = build_batch_body(ids, &boundary, &self.metadata_headers());
         // Each request in a batch counts on its own.
         let units = cost::MESSAGES_GET.saturating_mul(u32::try_from(ids.len()).unwrap_or(u32::MAX));
@@ -1279,7 +1275,7 @@ fn build_batch_body(ids: &[String], boundary: &str, headers: &[String]) -> Strin
     for (index, id) in ids.iter().enumerate() {
         output.push_str("--");
         output.push_str(boundary);
-        output.push_str("\r\nContent-Type: application/http\r\nContent-ID: <flectar-");
+        output.push_str("\r\nContent-Type: application/http\r\nContent-ID: <hermes-");
         output.push_str(&index.to_string());
         output.push_str(">\r\n\r\nGET /gmail/v1/users/me/messages/");
         output.push_str(&urlencode(id));
@@ -2032,7 +2028,7 @@ impl Uploader {
         label_ids: &[&str],
         units: u32,
     ) -> Result<()> {
-        let boundary = format!("flectar-{:032x}", rand::random::<u128>());
+        let boundary = format!("{}-{:032x}", crate::brand::SLUG, rand::random::<u128>());
         let metadata = json!({ "labelIds": label_ids });
         let mut body = Vec::with_capacity(raw.len() + 512);
         body.extend_from_slice(
@@ -6185,7 +6181,7 @@ mod tests {
         let body = build_batch_body(&["a/b".into(), "two".into()], "boundary", &headers);
         assert!(body.contains("messages/a%2Fb?format=metadata"));
         assert!(body.contains("metadataHeaders=List-Unsubscribe-Post"));
-        assert!(body.contains("Content-ID: <flectar-1>"));
+        assert!(body.contains("Content-ID: <hermes-1>"));
         assert!(body.ends_with("--boundary--\r\n"));
     }
 

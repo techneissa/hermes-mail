@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 /// The name the server shows for the app password a sign-in creates.
-const USER_AGENT: &str = "Flectar Mail";
+const USER_AGENT: &str = crate::brand::PRODUCT_NAME;
 /// How long a sign-in in the browser has, as long as the server keeps its token.
 const LOGIN_WAIT: Duration = Duration::from_secs(20 * 60);
 const POLL_EVERY: Duration = Duration::from_secs(2);
@@ -375,7 +375,7 @@ impl Client {
     async fn upload_in_chunks(&self, local: &Path, size: u64, target: &Url) -> Result<()> {
         use tokio::io::AsyncReadExt;
         let mut uploads = self.url("remote.php/dav/uploads/")?;
-        let id = format!("flectar-{}", super::random_token(16));
+        let id = format!("hermes-{}", super::random_token(16));
         uploads
             .path_segments_mut()
             .map_err(|_| err("The server's address isn't valid."))?

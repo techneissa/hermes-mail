@@ -731,7 +731,7 @@ where
     // async-imap has no CAPABILITY command before sign-in, so send it with a
     // tag its own counter (A0001, A0002, ...) never produces. Nothing else has
     // been sent yet, so no buffered command can interleave with it.
-    const TAG: &str = "flectar0";
+    const TAG: &str = "hermes0";
     let stream = client.get_mut();
     stream
         .write_all(format!("{TAG} CAPABILITY\r\n").as_bytes())
@@ -886,9 +886,9 @@ async fn identify_client(session: &mut Session) {
 
     match session
         .id([
-            ("name", Some("Flectar Mail")),
+            ("name", Some(crate::brand::PRODUCT_NAME)),
             ("version", Some(env!("CARGO_PKG_VERSION"))),
-            ("vendor", Some("Flectar")),
+            ("vendor", Some(crate::brand::VENDOR)),
         ])
         .await
     {
@@ -1214,7 +1214,7 @@ fn flags_of(fetch: &async_imap::types::Fetch) -> FetchedFlags {
 /// The keyword recording that a read receipt was sent or declined (RFC 3503).
 pub const MDN_SENT: &str = "$MDNSent";
 
-const HEADER_FIELDS: &str = "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID X-FLECTAR-SUBMISSION-ID IN-REPLY-TO REFERENCES SUBJECT FROM TO CC BCC DATE LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS RETURN-PATH DISPOSITION-NOTIFICATION-TO DISPOSITION-NOTIFICATION-OPTIONS IMPORTANCE X-PRIORITY X-MSMAIL-PRIORITY PRIORITY)]";
+const HEADER_FIELDS: &str = "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID X-HERMES-SUBMISSION-ID IN-REPLY-TO REFERENCES SUBJECT FROM TO CC BCC DATE LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST PRECEDENCE AUTO-SUBMITTED AUTHENTICATION-RESULTS RETURN-PATH DISPOSITION-NOTIFICATION-TO DISPOSITION-NOTIFICATION-OPTIONS IMPORTANCE X-PRIORITY X-MSMAIL-PRIORITY PRIORITY)]";
 
 /// Fetch envelope headers + flags for a UID set (e.g. "100:200" or "5,7,9").
 pub async fn fetch_headers(session: &mut Session, uid_set: &str) -> Result<Vec<FetchedHeader>> {

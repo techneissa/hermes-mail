@@ -83,8 +83,8 @@ fn parse_mailto(uri: &str) -> Option<UnsubscribePlan> {
 
 /// The form field the POST carries, as multipart/form-data: RFC 8058 section
 /// 3.2 says it SHOULD be sent that way, and MAY be urlencoded.
-const ONE_CLICK_BOUNDARY: &str = "flectar-one-click";
-const ONE_CLICK_FORM: &str = "--flectar-one-click\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--flectar-one-click--\r\n";
+const ONE_CLICK_BOUNDARY: &str = "hermes-one-click";
+const ONE_CLICK_FORM: &str = "--hermes-one-click\r\nContent-Disposition: form-data; name=\"List-Unsubscribe\"\r\n\r\nOne-Click\r\n--hermes-one-click--\r\n";
 
 /// Perform the RFC 8058 one-click POST. Success is a 2xx only: no redirects
 /// are followed (the endpoint must not require them) and no cookies are sent.
@@ -94,7 +94,7 @@ pub async fn post_one_click(url: &str) -> Result<()> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(20))
-        .user_agent(concat!("flectar-mail/", env!("CARGO_PKG_VERSION")));
+        .user_agent(crate::brand::USER_AGENT);
     match crate::net::proxy::http_proxy(crate::net::proxy::Owner::App, &url) {
         // The proxy looks the name up. Looking it up here as well would send
         // the lookup past the proxy, so only an address in the URL is checked.

@@ -75,9 +75,9 @@ where
 {
     let command = line(stream).await;
     assert!(command.contains(" ID ("), "unexpected command: {command:?}");
-    assert!(command.contains(r#""name" "Flectar Mail""#));
+    assert!(command.contains(r#""name" "Hermes Mail""#));
     assert!(command.contains(&format!(r#""version" "{}""#, env!("CARGO_PKG_VERSION"))));
-    assert!(command.contains(r#""vendor" "Flectar""#));
+    assert!(command.contains(r#""vendor" "Hermes""#));
     let tag = command.split_whitespace().next().unwrap();
     stream
         .write_all(format!("* ID NIL\r\n{tag} OK identified\r\n").as_bytes())
@@ -1614,7 +1614,7 @@ async fn smtp_sent_policy(provider: Provider, policy: SentCopyPolicy, expected_a
         .unwrap()
         .unwrap();
     assert!(message.contains("Subject: Independent SMTP dispatch"));
-    assert!(message.contains("X-Flectar-Submission-ID:"));
+    assert!(message.contains("X-Hermes-Submission-ID:"));
     assert!(message.contains("The IMAP actor is intentionally offline."));
 
     core.db

@@ -17,7 +17,7 @@ pub use embedded::{EmbeddedHeaders, is_message_type, message_file_name, message_
 pub(crate) use embedded::{planned_messages, shows_in_body, with_messages};
 
 /// Retains our submission identity when a provider replaces Message-ID.
-pub const SUBMISSION_ID_HEADER: &str = "X-Flectar-Submission-ID";
+pub const SUBMISSION_ID_HEADER: &str = "X-Hermes-Submission-ID";
 
 #[derive(Debug, Clone, Default)]
 pub struct ParsedHeaders {
@@ -2011,7 +2011,7 @@ mod read_receipt_tests {
                 || raw.contains("report-type=disposition-notification")
         );
         assert!(raw.contains("Content-Type: message/disposition-notification"));
-        assert!(raw.contains("Reporting-UA: example.org; Flectar Mail\r\n"));
+        assert!(raw.contains("Reporting-UA: example.org; Hermes Mail\r\n"));
         assert!(raw.contains("Final-Recipient: rfc822; me@example.org\r\n"));
         assert!(raw.contains("Original-Message-ID: <plan@example.com>\r\n"));
         assert!(raw.contains("Disposition: manual-action/MDN-sent-manually; displayed\r\n"));
@@ -3941,8 +3941,9 @@ pub fn build_read_receipt(receipt: &ReadReceipt) -> Result<(String, Vec<u8>)> {
         && original_id.is_none_or(|id| id.is_ascii())
         && receipt.reporting_domain.is_ascii();
     let mut report = format!(
-        "Reporting-UA: {}; Flectar Mail\r\nFinal-Recipient: {}; {}\r\n",
+        "Reporting-UA: {}; {}\r\nFinal-Recipient: {}; {}\r\n",
         receipt.reporting_domain,
+        crate::brand::PRODUCT_NAME,
         if ascii { "rfc822" } else { "utf-8" },
         receipt.recipient.email,
     );

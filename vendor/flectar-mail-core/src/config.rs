@@ -27,8 +27,8 @@ impl Paths {
             )
         })?;
         Ok(Self::new(
-            data_root.join("flectar-mail"),
-            cache_root.join("flectar-mail"),
+            data_root.join(crate::brand::SLUG),
+            cache_root.join(crate::brand::SLUG),
         ))
     }
 
@@ -44,18 +44,18 @@ impl Paths {
     }
 
     pub fn db_file(&self) -> PathBuf {
-        self.data_dir.join("flectar-mail.db")
+        self.data_dir.join("mail.db")
     }
 
     /// Calendar data lives in its own SQLite database so large mailbox writes,
     /// FTS maintenance, and mail backfills never contend with calendar reads or
     /// sync bookkeeping.
     pub fn calendar_db_file(&self) -> PathBuf {
-        self.data_dir.join("flectar-calendar.db")
+        self.data_dir.join("calendar.db")
     }
 
     pub fn files_db_file(&self) -> PathBuf {
-        self.data_dir.join("flectar-files.db")
+        self.data_dir.join("files.db")
     }
 
     /// Which keyring service holds this profile's secrets, on desktops.
@@ -157,10 +157,10 @@ mod tests {
         let root = std::path::Path::new("/private/app");
         let paths = Paths::new(root.join("data"), root.join("cache"));
 
-        assert_eq!(paths.db_file(), root.join("data/flectar-mail.db"));
+        assert_eq!(paths.db_file(), root.join("data/mail.db"));
         assert_eq!(
             paths.calendar_db_file(),
-            root.join("data/flectar-calendar.db")
+            root.join("data/calendar.db")
         );
         assert_eq!(
             paths.warm_start_file(),

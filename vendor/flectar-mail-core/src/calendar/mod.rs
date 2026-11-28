@@ -694,7 +694,7 @@ fn calendar_shell(method: &str, body: impl FnOnce(&mut String)) -> String {
     push_prop(
         &mut out,
         "PRODID",
-        "-//FlectarMail//FlectarMail Calendar//EN",
+        crate::brand::ICAL_PRODID,
     );
     push_prop(&mut out, "VERSION", "2.0");
     push_prop(&mut out, "METHOD", method);
@@ -1506,7 +1506,7 @@ pub fn build_reply_ics(spec: &ReplySpec) -> String {
     push_prop(
         &mut out,
         "PRODID",
-        "-//FlectarMail//FlectarMail Calendar//EN",
+        crate::brand::ICAL_PRODID,
     );
     push_prop(&mut out, "VERSION", "2.0");
     push_prop(&mut out, "METHOD", "REPLY");

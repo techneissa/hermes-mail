@@ -472,7 +472,7 @@ async fn a_large_file_goes_up_in_pieces_where_the_server_takes_them() {
         .unwrap();
     assert_eq!(link.size, size as u64);
     let requests = requests.await.unwrap();
-    assert!(request_line(&requests[6]).starts_with("MKCOL /remote.php/dav/uploads/ana/flectar-"));
+    assert!(request_line(&requests[6]).starts_with("MKCOL /remote.php/dav/uploads/ana/hermes-"));
     let destination =
         format!("destination: {url}remote.php/dav/files/ana/Mail%20attachments/").to_lowercase();
     for (index, (number, length)) in [(1, 10 * 1024 * 1024), (2, 10 * 1024 * 1024), (3, 5)]
@@ -495,7 +495,7 @@ async fn a_large_file_goes_up_in_pieces_where_the_server_takes_them() {
             assert!(request.ends_with(&format!("<{length} bytes>")));
         }
     }
-    assert!(request_line(&requests[10]).starts_with("MOVE /remote.php/dav/uploads/ana/flectar-"));
+    assert!(request_line(&requests[10]).starts_with("MOVE /remote.php/dav/uploads/ana/hermes-"));
     assert!(request_line(&requests[10]).ends_with("/.file HTTP/1.1"));
 }
 

@@ -51,7 +51,7 @@ pub fn text_html(text: &str) -> String {
 
 /// The class of a block that keeps the layout it came with, such as a signature's table with a
 /// logo beside its text, which the composer shows as it is rather than as text to edit.
-pub const LAYOUT_CLASS: &str = "flectar-layout";
+pub const LAYOUT_CLASS: &str = "hermes-layout";
 
 /// The CSS properties signatures keep, for their type, colors and the boxes of their layout.
 /// None of them takes a picture or another address, so nothing in a signature's CSS loads
@@ -609,7 +609,7 @@ mod tests {
         );
         let clean = sanitize_html(&html);
         for kept in [
-            "<div class=\"flectar-layout\">",
+            "<div class=\"hermes-layout\">",
             "role=\"presentation\"",
             "cellpadding=\"0\"",
             "cellspacing=\"0\"",
