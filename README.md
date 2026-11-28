@@ -15,6 +15,7 @@ Status: an early spike. Not ready for use.
 | Path | What it is |
 | --- | --- |
 | `vendor/flectar-mail-core` | The mail engine (IMAP, JMAP, Gmail, Microsoft, SMTP, SQLite store), pinned to an upstream commit |
+| `vendor/jmap-client` | Upstream's patched JMAP client library, which the engine needs |
 | `crates/hermes-ffi` | The UniFFI bridge the app calls: async functions and an event stream |
 | `crates/uniffi-bindgen` | Generates the Swift bindings from the bridge |
 | `app/` | The SwiftUI macOS app |
