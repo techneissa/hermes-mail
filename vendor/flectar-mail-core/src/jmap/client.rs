@@ -1,23 +1,32 @@
-use crate::error::{CoreError, Result};
+use crate::error::{CoreError, LimitKind, Result};
 use crate::models::AccountConfig;
+use crate::net::{self, proxy::Owner};
 use jmap_client::URI;
+use jmap_client::blob::upload::UploadResponse;
 use jmap_client::client::{Client, Credentials};
 use jmap_client::core::changes::ChangesResponse;
 use jmap_client::core::query::{Filter, QueryResponse};
 use jmap_client::core::request::Request;
-use jmap_client::core::response::{EmailSetResponse, MailboxSetResponse};
-use jmap_client::core::session::{Capabilities, Session};
+use jmap_client::core::response::{
+    EmailSetResponse, MailboxSetResponse, Response, SingleMethodResponse,
+};
+use jmap_client::core::session::{Capabilities, Session, URLPart};
 use jmap_client::core::set::SetObject;
 use jmap_client::email::Email;
 use jmap_client::mailbox::{Mailbox, Role};
+use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use url::Url;
 
 pub const CORE_CAPABILITY: &str = "urn:ietf:params:jmap:core";
 pub const MAIL_CAPABILITY: &str = "urn:ietf:params:jmap:mail";
 pub const SUBMISSION_CAPABILITY: &str = "urn:ietf:params:jmap:submission";
 const MAX_DISCOVERY_REDIRECTS: usize = 5;
+/// Bound for any one JMAP request, upload or download.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthenticationScheme {
@@ -33,7 +42,15 @@ static AUTHENTICATION_SCHEMES: OnceLock<Mutex<HashMap<String, AuthenticationSche
 /// pins the selected account id instead of relying on map iteration order.
 pub struct ConnectedClient {
     pub client: Client,
-    pub download_http: reqwest::Client,
+    /// Carries every request, upload and download of this session over one
+    /// pooled connection. jmap-client builds a new HTTP client, and so a new
+    /// DNS lookup and TLS handshake, for each request it sends.
+    http: reqwest::Client,
+    /// Deadline of each request; tests shorten it.
+    pub timeout: Duration,
+    /// A response reported another Session state, so the Session has to be
+    /// fetched again before relying on it.
+    session_changed: AtomicBool,
     pub account_id: String,
     pub base_url: String,
     pub supports_submission: bool,
@@ -62,6 +79,30 @@ impl ConnectedClient {
         advertised_request(&self.client)
     }
 
+    /// The longest the server holds the account's submissions, in seconds,
+    /// from the Session as the server sends it: jmap-client reads
+    /// `submissionExtensions` as a list, while RFC 8621 makes it an object,
+    /// so the capability it parses loses `maxDelayedSend`. 0 when unknown.
+    pub async fn max_delayed_send(&self) -> u64 {
+        let session = async {
+            self.http
+                .get(self.client.session_url())
+                .timeout(self.timeout)
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<serde_json::Value>()
+                .await
+        };
+        match session.await {
+            Ok(session) => submission_delay(&session, &self.account_id),
+            Err(error) => {
+                tracing::debug!(%error, "could not read the JMAP session's delayed send");
+                0
+            }
+        }
+    }
+
     pub async fn email_changes(
         &self,
         since_state: impl Into<String>,
@@ -69,7 +110,7 @@ impl ConnectedClient {
     ) -> jmap_client::Result<ChangesResponse<Email>> {
         let mut request = self.request();
         request.changes_email(since_state).max_changes(max_changes);
-        request.send_single().await
+        self.send_single(request).await
     }
 
     pub async fn email_query(
@@ -78,7 +119,7 @@ impl ConnectedClient {
     ) -> jmap_client::Result<QueryResponse> {
         let mut request = self.request();
         request.query_email().filter(filter);
-        request.send_single::<QueryResponse>().await
+        self.send_single::<QueryResponse>(request).await
     }
 
     pub async fn email_submission_query(
@@ -87,7 +128,7 @@ impl ConnectedClient {
     ) -> jmap_client::Result<QueryResponse> {
         let mut request = self.request();
         request.query_email_submission().filter(filter);
-        request.send_single::<QueryResponse>().await
+        self.send_single::<QueryResponse>(request).await
     }
 
     pub async fn email_set_keyword(
@@ -98,7 +139,9 @@ impl ConnectedClient {
     ) -> jmap_client::Result<Option<Email>> {
         let mut request = self.request();
         request.set_email().update(id).keyword(keyword, set);
-        request.send_single::<EmailSetResponse>().await?.updated(id)
+        self.send_single::<EmailSetResponse>(request)
+            .await?
+            .updated(id)
     }
 
     pub async fn email_set_mailboxes<T, U>(
@@ -112,14 +155,15 @@ impl ConnectedClient {
     {
         let mut request = self.request();
         request.set_email().update(id).mailbox_ids(mailbox_ids);
-        request.send_single::<EmailSetResponse>().await?.updated(id)
+        self.send_single::<EmailSetResponse>(request)
+            .await?
+            .updated(id)
     }
 
     pub async fn email_destroy(&self, id: &str) -> jmap_client::Result<()> {
         let mut request = self.request();
         request.set_email().destroy([id]);
-        request
-            .send_single::<EmailSetResponse>()
+        self.send_single::<EmailSetResponse>(request)
             .await?
             .destroyed(id)
     }
@@ -139,8 +183,7 @@ impl ConnectedClient {
             .parent_id(parent_id)
             .create_id()
             .ok_or_else(|| jmap_client::Error::Internal("mailbox create id".into()))?;
-        request
-            .send_single::<MailboxSetResponse>()
+        self.send_single::<MailboxSetResponse>(request)
             .await?
             .created(&id)
     }
@@ -152,8 +195,7 @@ impl ConnectedClient {
     ) -> jmap_client::Result<Option<Mailbox>> {
         let mut request = self.request();
         request.set_mailbox().update(id).name(name);
-        request
-            .send_single::<MailboxSetResponse>()
+        self.send_single::<MailboxSetResponse>(request)
             .await?
             .updated(id)
     }
@@ -165,10 +207,99 @@ impl ConnectedClient {
             .destroy([id])
             .arguments()
             .on_destroy_remove_emails(delete_emails);
-        request
-            .send_single::<MailboxSetResponse>()
+        self.send_single::<MailboxSetResponse>(request)
             .await?
             .destroyed(id)
+    }
+
+    /// Sends a request of one method call and returns its response.
+    pub async fn send_single<T: DeserializeOwned>(
+        &self,
+        request: Request<'_>,
+    ) -> jmap_client::Result<T> {
+        let api_url = self.client.session().api_url().to_owned();
+        let response = self
+            .http
+            .post(api_url)
+            .timeout(self.timeout)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(serde_json::to_string(&request)?)
+            .send()
+            .await?;
+        let body = Client::handle_error(asked_to_wait(response)?)
+            .await?
+            .bytes()
+            .await?;
+        let response: Response<SingleMethodResponse<T>> = serde_json::from_slice(&body)?;
+        if response.session_state() != self.client.session().state() {
+            self.session_changed.store(true, Ordering::Relaxed);
+        }
+        match response
+            .unwrap_method_responses()
+            .pop()
+            .ok_or_else(|| jmap_client::Error::Internal("Server returned no results".into()))?
+        {
+            SingleMethodResponse::Ok((_, response, _)) => Ok(response),
+            SingleMethodResponse::Error((_, error, _)) => Err(error.into()),
+        }
+    }
+
+    /// Uploads a blob into the selected account.
+    pub async fn upload(
+        &self,
+        blob: Vec<u8>,
+        content_type: &str,
+    ) -> jmap_client::Result<UploadResponse> {
+        let mut url = String::new();
+        for part in self.client.upload_url() {
+            match part {
+                URLPart::Value(value) => url.push_str(value),
+                URLPart::Parameter(_) => url.push_str(&self.account_id),
+            }
+        }
+        let response = self
+            .http
+            .post(url)
+            .timeout(self.timeout)
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .body(blob)
+            .send()
+            .await?;
+        let body = Client::handle_error(asked_to_wait(response)?)
+            .await?
+            .bytes()
+            .await?;
+        Ok(serde_json::from_slice(&body)?)
+    }
+
+    /// Where the session downloads blob `blob_id` of the selected account,
+    /// named `name`, as `content_type`.
+    pub fn blob_url(&self, blob_id: &str, name: &str, content_type: &str) -> String {
+        use jmap_client::blob::URLParameter;
+        let mut url = String::with_capacity(
+            self.client.session().download_url().len() + self.account_id.len() + blob_id.len(),
+        );
+        for part in self.client.download_url() {
+            match part {
+                URLPart::Value(value) => url.push_str(value),
+                URLPart::Parameter(URLParameter::AccountId) => url.push_str(&self.account_id),
+                URLPart::Parameter(URLParameter::BlobId) => url.push_str(blob_id),
+                URLPart::Parameter(URLParameter::Name) => url.push_str(name),
+                URLPart::Parameter(URLParameter::Type) => url.push_str(content_type),
+            }
+        }
+        url
+    }
+
+    /// Starts a download over the session's connection.
+    pub fn get(&self, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
+        self.http.get(url).timeout(self.timeout)
+    }
+
+    /// The server reported another Session state than this one: capabilities,
+    /// accounts or endpoints may have changed.
+    pub fn session_changed(&self) -> bool {
+        self.session_changed.load(Ordering::Relaxed)
     }
 }
 
@@ -228,17 +359,43 @@ pub fn normalize_base_url(value: &str, email: &str) -> Result<String> {
 }
 
 pub async fn connect(config: &AccountConfig, secret: &str) -> Result<ConnectedClient> {
-    connect_with(
-        &config.email,
-        &config.username,
-        secret,
-        &config.jmap_url,
-        config.jmap_account_id.as_deref(),
+    // Every request waits as long as the account's server timeout says
+    // (#252), wherever the client is used.
+    net::timeouts::scope(
+        config.settings.connection.server_timeout(),
+        connect_as(
+            config.proxy_owner(),
+            &config.email,
+            &config.username,
+            secret,
+            &config.jmap_url,
+            config.jmap_account_id.as_deref(),
+        ),
     )
     .await
 }
 
+/// Connect through the app's proxy settings.
 pub async fn connect_with(
+    email: &str,
+    username: &str,
+    secret: &str,
+    server: &str,
+    preferred_account_id: Option<&str>,
+) -> Result<ConnectedClient> {
+    connect_as(
+        Owner::App,
+        email,
+        username,
+        secret,
+        server,
+        preferred_account_id,
+    )
+    .await
+}
+
+pub(crate) async fn connect_as(
+    owner: Owner,
     email: &str,
     username: &str,
     secret: &str,
@@ -248,7 +405,7 @@ pub async fn connect_with(
     let base_url = normalize_base_url(server, email)?;
     let url = Url::parse(&base_url)
         .map_err(|error| CoreError::Auth(format!("invalid JMAP server address: {error}")))?;
-    let (connect_base, session_url) = discover_connection_base(&url).await?;
+    let (connect_base, session_url) = discover_connection_base(&url, owner).await?;
     let host = connect_base.host_str().unwrap_or_default().to_owned();
     let username = if username.trim().is_empty() {
         email.trim()
@@ -277,36 +434,43 @@ pub async fn connect_with(
         (AuthenticationScheme::Basic, true) => Some(AuthenticationScheme::Bearer),
         (AuthenticationScheme::Basic, false) => None,
     };
-    let mut client =
-        match connect_authenticated(connect_base.as_str(), &host, username, secret, first_scheme)
+    let mut client = match connect_authenticated(
+        owner,
+        connect_base.as_str(),
+        &host,
+        username,
+        secret,
+        first_scheme,
+    )
+    .await
+    {
+        Ok(client) => {
+            remember_authentication_scheme(&cache_key, first_scheme);
+            client
+        }
+        Err(error) if is_unauthorized(&error) => {
+            let Some(second_scheme) = second_scheme else {
+                return Err(map_error(error));
+            };
+            match connect_authenticated(
+                owner,
+                connect_base.as_str(),
+                &host,
+                username,
+                secret,
+                second_scheme,
+            )
             .await
-        {
-            Ok(client) => {
-                remember_authentication_scheme(&cache_key, first_scheme);
-                client
-            }
-            Err(error) if is_unauthorized(&error) => {
-                let Some(second_scheme) = second_scheme else {
-                    return Err(map_error(error));
-                };
-                match connect_authenticated(
-                    connect_base.as_str(),
-                    &host,
-                    username,
-                    secret,
-                    second_scheme,
-                )
-                .await
-                {
-                    Ok(client) => {
-                        remember_authentication_scheme(&cache_key, second_scheme);
-                        client
-                    }
-                    Err(error) => return Err(map_error(error)),
+            {
+                Ok(client) => {
+                    remember_authentication_scheme(&cache_key, second_scheme);
+                    client
                 }
+                Err(error) => return Err(map_error(error)),
             }
-            Err(error) => return Err(map_error(error)),
-        };
+        }
+        Err(error) => return Err(map_error(error)),
+    };
 
     let session = client.session();
     if !session.has_capability(CORE_CAPABILITY) || !session.has_capability(MAIL_CAPABILITY) {
@@ -364,24 +528,42 @@ pub async fn connect_with(
         .unwrap_or(false);
     drop(session);
     client.set_default_account_id(account_id.clone());
-    let mut download_headers = client.headers().clone();
-    download_headers.remove(reqwest::header::CONTENT_TYPE);
-    let download_http = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .default_headers(download_headers)
+    let mut headers = client.headers().clone();
+    // Each request names its own content type.
+    headers.remove(reqwest::header::CONTENT_TYPE);
+    // Like jmap-client, follow a few redirects, and only on the session host.
+    let redirect_host = host.clone();
+    let http = net::proxy::http_builder(owner)
+        .connect_timeout(net::timeouts::scaled(Duration::from_secs(10)))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > 5 {
+                attempt.error("too many redirects")
+            } else if attempt.url().host_str() == Some(redirect_host.as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .default_headers(headers)
         .build()
-        .map_err(|error| CoreError::Network(format!("JMAP download client failed: {error}")))?;
+        .map_err(|error| CoreError::Network(format!("JMAP client failed: {error}")))?;
 
     Ok(ConnectedClient {
         client,
-        download_http,
+        http,
+        timeout: net::timeouts::scaled(REQUEST_TIMEOUT),
+        session_changed: AtomicBool::new(false),
         account_id,
         base_url,
         supports_submission: true,
         may_create_top_level_mailbox,
     })
+}
+
+fn submission_delay(session: &serde_json::Value, account_id: &str) -> u64 {
+    session["accounts"][account_id]["accountCapabilities"][SUBMISSION_CAPABILITY]["maxDelayedSend"]
+        .as_u64()
+        .unwrap_or(0)
 }
 
 fn authentication_schemes() -> &'static Mutex<HashMap<String, AuthenticationScheme>> {
@@ -398,8 +580,8 @@ fn remember_authentication_scheme(cache_key: &str, scheme: AuthenticationScheme)
 /// Discover the Session before sending credentials. The upstream client can
 /// follow redirects on one host, so a cross-host redirect is usable only when
 /// the destination also publishes the same Session via its own well-known URL.
-async fn discover_connection_base(base_url: &Url) -> Result<(Url, Url)> {
-    let session_url = discover_session_url(base_url).await?;
+async fn discover_connection_base(base_url: &Url, owner: Owner) -> Result<(Url, Url)> {
+    let session_url = discover_session_url(base_url, owner).await?;
     if session_url.origin() == base_url.origin() {
         return Ok((base_url.clone(), session_url));
     }
@@ -408,7 +590,7 @@ async fn discover_connection_base(base_url: &Url) -> Result<(Url, Url)> {
     target_base.set_path("");
     target_base.set_query(None);
     target_base.set_fragment(None);
-    let target_session_url = discover_session_url(&target_base).await?;
+    let target_session_url = discover_session_url(&target_base, owner).await?;
     if target_session_url != session_url {
         return Err(CoreError::Jmap(
             "redirected JMAP host does not publish the same Session through /.well-known/jmap"
@@ -419,28 +601,33 @@ async fn discover_connection_base(base_url: &Url) -> Result<(Url, Url)> {
 }
 
 /// Resolve the well-known resource without sending credentials.
-async fn discover_session_url(base_url: &Url) -> Result<Url> {
+async fn discover_session_url(base_url: &Url, owner: Owner) -> Result<Url> {
     let start = base_url
         .join(&format!(
             "{}/.well-known/jmap",
             base_url.path().trim_end_matches('/')
         ))
         .map_err(|error| CoreError::Jmap(format!("invalid JMAP discovery URL: {error}")))?;
-    resolve_session_url(start, base_url.scheme() == "http").await
+    resolve_session_url(start, base_url.scheme() == "http", owner).await
 }
 
-async fn resolve_session_url(mut current: Url, allow_local_http: bool) -> Result<Url> {
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
+async fn resolve_session_url(
+    mut current: Url,
+    allow_local_http: bool,
+    owner: Owner,
+) -> Result<Url> {
+    let http = net::proxy::http_builder(owner)
+        .timeout(net::timeouts::scaled(std::time::Duration::from_secs(30)))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| CoreError::Network(format!("JMAP discovery client failed: {error}")))?;
     for redirect_count in 0..=MAX_DISCOVERY_REDIRECTS {
-        let response = http
-            .get(current.clone())
-            .send()
-            .await
-            .map_err(|error| CoreError::Network(format!("JMAP discovery failed: {error}")))?;
+        let response = http.get(current.clone()).send().await.map_err(|error| {
+            CoreError::Network(format!(
+                "JMAP discovery failed: {}",
+                transport_failure(&error)
+            ))
+        })?;
         if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             return Ok(current);
         }
@@ -487,6 +674,7 @@ async fn resolve_session_url(mut current: Url, allow_local_http: bool) -> Result
 }
 
 async fn connect_authenticated(
+    owner: Owner,
     base_url: &str,
     host: &str,
     username: &str,
@@ -498,8 +686,10 @@ async fn connect_authenticated(
         AuthenticationScheme::Basic => Credentials::basic(username, secret),
     };
     Client::new()
+        .proxy(net::proxy::reqwest_proxy(owner))
+        .tls_config(net::tls::http_config())
         .credentials(credentials)
-        .timeout(std::time::Duration::from_secs(30))
+        .timeout(net::timeouts::scaled(REQUEST_TIMEOUT))
         // Public cross-host redirects are resolved before authentication.
         // The library may follow same-host redirects from this well-known URL.
         .follow_redirects([host])
@@ -515,6 +705,12 @@ fn is_authentication_rejection(error: &jmap_client::Error) -> bool {
         }
         _ => false,
     }
+}
+
+/// The server didn't answer within the request timeout. Asking for fewer
+/// objects may still work.
+pub fn is_timeout(error: &jmap_client::Error) -> bool {
+    matches!(error, jmap_client::Error::Transport(source) if source.is_timeout())
 }
 
 fn is_unauthorized(error: &jmap_client::Error) -> bool {
@@ -586,15 +782,118 @@ fn validate_session_endpoint(name: &str, value: &str, discovery: &Url) -> Result
     }
 }
 
+/// jmap-client keeps only the status of an HTTP error that isn't a problem
+/// details object, so the wait a server named rides in the error's message,
+/// after the status.
+const NAMED_WAIT: &str = "; retry after ";
+
+/// A server asks to wait with 429, or with 503 and how long to wait (RFC
+/// 9110 sections 15.6.4 and 10.2.3). Without a time, a 503 is any other
+/// server error.
+fn asked_to_wait(response: reqwest::Response) -> jmap_client::Result<reqwest::Response> {
+    let status = response.status();
+    let wait = net::retry_after::of(response.headers());
+    match (status.as_u16(), wait) {
+        (429, wait) | (503, wait @ Some(_)) => Err(jmap_client::Error::Server(match wait {
+            Some(wait) => format!(
+                "{status}{NAMED_WAIT}{} ms",
+                u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)
+            ),
+            None => status.to_string(),
+        })),
+        _ => Ok(response),
+    }
+}
+
+/// The server asked to wait: an HTTP 429, a 503 that said how long, or too
+/// many requests at once (RFC 8620 section 3.6.1).
+fn limit(error: &jmap_client::Error) -> Option<CoreError> {
+    let limited = |kind, retry_after, detail: &str| CoreError::RateLimited {
+        service: "the JMAP server".into(),
+        kind,
+        retry_after,
+        detail: detail.to_owned(),
+    };
+    match error {
+        jmap_client::Error::Server(message) => {
+            let (status, wait) = match message.split_once(NAMED_WAIT) {
+                Some((status, wait)) => (
+                    status,
+                    wait.strip_suffix(" ms")
+                        .and_then(|millis| millis.parse().ok())
+                        .map(Duration::from_millis),
+                ),
+                None => (message.as_str(), None),
+            };
+            if status.starts_with("429 ") {
+                Some(limited(LimitKind::Requests, wait, status))
+            } else if status.starts_with("503 ") && wait.is_some() {
+                Some(limited(LimitKind::Busy, wait, status))
+            } else {
+                None
+            }
+        }
+        jmap_client::Error::Problem(problem) => {
+            let too_many_at_once = matches!(
+                problem.error(),
+                jmap_client::core::error::ProblemType::JMAP(
+                    jmap_client::core::error::JMAPError::Limit
+                )
+            ) && problem.limit() == Some("maxConcurrentRequests");
+            if too_many_at_once {
+                Some(limited(LimitKind::Connections, None, &problem.to_string()))
+            } else if problem.status() == Some(429) {
+                Some(limited(LimitKind::Requests, None, &problem.to_string()))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn map_error(error: jmap_client::Error) -> CoreError {
+    if let Some(limited) = limit(&error) {
+        return limited;
+    }
     match &error {
         _ if is_authentication_rejection(&error) => {
             CoreError::Auth("JMAP rejected the password, app password, or API token".into())
         }
         jmap_client::Error::Transport(source) if source.is_timeout() || source.is_connect() => {
-            CoreError::Network(format!("JMAP connection failed: {source}"))
+            CoreError::Network(format!(
+                "JMAP request failed: {}",
+                transport_failure(source)
+            ))
         }
+        jmap_client::Error::Transport(source) => CoreError::Jmap(transport_failure(source)),
         _ => CoreError::Jmap(error.to_string()),
+    }
+}
+
+/// What went wrong in an HTTP exchange, in place of reqwest's generic "error
+/// sending request": no answer in time, or the innermost cause, such as a
+/// refused connection, a failed DNS lookup or an untrusted certificate.
+pub(crate) fn transport_failure(error: &reqwest::Error) -> String {
+    let url = error
+        .url()
+        .map(|url| format!(" ({url})"))
+        .unwrap_or_default();
+    if error.is_timeout() {
+        return format!("the server did not answer in time{url}");
+    }
+    let mut cause: &(dyn std::error::Error + 'static) = error;
+    let mut nested = false;
+    while let Some(source) = cause.source() {
+        cause = source;
+        nested = true;
+    }
+    if error.is_connect() {
+        format!("could not connect{url}: {cause}")
+    } else if nested {
+        format!("{error}: {cause}")
+    } else {
+        error.to_string()
     }
 }
 
@@ -606,6 +905,24 @@ pub fn supports_mail(client: &Client) -> bool {
 pub(crate) mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn the_longest_hold_comes_from_the_account_capability() {
+        // RFC 8621 and Fastmail: extensions as an object, which jmap-client
+        // cannot read.
+        let session = serde_json::json!({
+            "accounts": {"u1": {"accountCapabilities": {SUBMISSION_CAPABILITY: {
+                "maxDelayedSend": 44_236_800,
+                "submissionExtensions": {"futurerelease": [], "size": ["50000000"]}
+            }}}}
+        });
+        assert_eq!(submission_delay(&session, "u1"), 44_236_800);
+        assert_eq!(submission_delay(&session, "u2"), 0);
+        let none = serde_json::json!({"accounts": {"u1": {"accountCapabilities": {
+            SUBMISSION_CAPABILITY: {"maxDelayedSend": 0, "submissionExtensions": {}}
+        }}}});
+        assert_eq!(submission_delay(&none, "u1"), 0);
+    }
 
     async fn read_request_head(stream: &mut tokio::net::TcpStream) -> String {
         let mut request = Vec::with_capacity(1024);
@@ -1041,6 +1358,156 @@ pub(crate) mod tests {
                 .to_ascii_lowercase()
                 .contains("authorization:")
         );
+    }
+
+    #[tokio::test]
+    async fn transport_failures_say_what_went_wrong() {
+        let http = crate::net::tls::client_builder()
+            .timeout(std::time::Duration::from_millis(200))
+            .build()
+            .unwrap();
+
+        // A server that takes the connection but never answers.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let silent_url = format!("http://{}/jmap/", silent.local_addr().unwrap());
+        let held = tokio::spawn(async move {
+            let _connection = silent.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let error = http.post(&silent_url).send().await.unwrap_err();
+        assert_eq!(
+            transport_failure(&error),
+            format!("the server did not answer in time ({silent_url})")
+        );
+        assert!(matches!(
+            map_error(jmap_client::Error::Transport(error)),
+            CoreError::Network(message)
+                if message == format!("JMAP request failed: the server did not answer in time ({silent_url})")
+        ));
+        held.abort();
+
+        // Nothing listens on this port. Windows retries a refused connection
+        // for about two seconds before reporting it, longer than the client's
+        // 200 ms timeout, so this request overrides it.
+        let (port, _port_in_use) = crate::net::closed_loopback_port().await;
+        let closed_url = format!("http://127.0.0.1:{port}/jmap/");
+        let error = http
+            .post(&closed_url)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .unwrap_err();
+        let failure = transport_failure(&error);
+        // The OS words the refusal in the system language, so check that the
+        // message carries the root cause and that the cause is a refusal,
+        // rather than looking for the English word.
+        let mut cause: &(dyn std::error::Error + 'static) = &error;
+        while let Some(source) = cause.source() {
+            cause = source;
+        }
+        assert_eq!(
+            failure,
+            format!("could not connect ({closed_url}): {cause}")
+        );
+        assert_eq!(
+            cause
+                .downcast_ref::<std::io::Error>()
+                .map(std::io::Error::kind),
+            Some(std::io::ErrorKind::ConnectionRefused),
+            "{failure}"
+        );
+    }
+
+    async fn answer_once(status: &'static str, headers: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/jmap/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request_head(&mut stream).await;
+            let response = format!(
+                "HTTP/1.1 {status}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        url
+    }
+
+    async fn status_error(status: &'static str, headers: &'static str) -> CoreError {
+        let url = answer_once(status, headers).await;
+        let response = crate::net::tls::client_builder()
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        let error = match asked_to_wait(response) {
+            Ok(response) => Client::handle_error(response).await.unwrap_err(),
+            Err(error) => error,
+        };
+        map_error(error)
+    }
+
+    #[tokio::test]
+    async fn a_server_that_asks_to_wait_is_waited_for() {
+        match status_error("429 Too Many Requests", "Retry-After: 30\r\n").await {
+            CoreError::RateLimited {
+                kind: LimitKind::Requests,
+                retry_after,
+                detail,
+                ..
+            } => {
+                assert_eq!(retry_after, Some(Duration::from_secs(30)));
+                assert_eq!(detail, "429 Too Many Requests");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            status_error("429 Too Many Requests", "").await,
+            CoreError::RateLimited {
+                retry_after: None,
+                ..
+            }
+        ));
+        assert!(matches!(
+            status_error("503 Service Unavailable", "Retry-After: 120\r\n").await,
+            CoreError::RateLimited {
+                kind: LimitKind::Busy,
+                retry_after: Some(wait),
+                ..
+            } if wait == Duration::from_secs(120)
+        ));
+        // Without a time, a 503 is any other server error.
+        assert!(matches!(
+            status_error("503 Service Unavailable", "").await,
+            CoreError::Jmap(_)
+        ));
+    }
+
+    #[test]
+    fn too_many_requests_at_once_is_a_limit_but_too_big_a_request_is_not() {
+        use jmap_client::core::error::{JMAPError, ProblemDetails, ProblemType};
+        let problem = |limit: &str| {
+            jmap_client::Error::Problem(Box::new(ProblemDetails::new(
+                ProblemType::JMAP(JMAPError::Limit),
+                Some(400),
+                None,
+                Some("The request exceeds a limit".into()),
+                Some(limit.into()),
+                None,
+            )))
+        };
+        assert!(matches!(
+            map_error(problem("maxConcurrentRequests")),
+            CoreError::RateLimited {
+                kind: LimitKind::Connections,
+                ..
+            }
+        ));
+        assert!(matches!(
+            map_error(problem("maxSizeRequest")),
+            CoreError::Jmap(_)
+        ));
     }
 
     #[test]

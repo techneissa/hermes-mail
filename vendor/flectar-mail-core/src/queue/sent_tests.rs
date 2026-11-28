@@ -13,7 +13,7 @@ use tokio::{
 
 const CERT: &str = include_str!("../../tests/fixtures/tls/server.pem");
 const KEY: &str = include_str!("../../tests/fixtures/tls/server-key.pem");
-const RAW: &[u8] = b"Message-ID: <submission@test.dev>\r\nX-Hermes-Submission-ID: submission@test.dev\r\nFrom: me@test.dev\r\nTo: alice@test.dev\r\nSubject: Status\r\n\r\nFor Alice only.\r\n";
+const RAW: &[u8] = b"Message-ID: <submission@test.dev>\r\nX-Flectar-Submission-ID: submission@test.dev\r\nFrom: me@test.dev\r\nTo: alice@test.dev\r\nSubject: Status\r\n\r\nFor Alice only.\r\n";
 
 pub(crate) async fn local_outgoing() -> (
     tempfile::TempDir,
@@ -34,7 +34,7 @@ pub(crate) async fn local_outgoing() -> (
     tokio::fs::write(&path, RAW).await.unwrap();
     let (config, action) = core.db.write(move |conn| {
         testutil::seed_account(conn);
-        conn.execute("UPDATE folders SET role='sent', imap_name='Sent', uidvalidity=7", [])?;
+        conn.execute("UPDATE folders SET role='sent', path='Sent', uidvalidity=7", [])?;
         let (thread, id) = testutil::seed_message(conn, "me@test.dev", "Status", false);
         conn.execute("UPDATE messages SET is_outgoing=1, uid=NULL, message_id='submission@test.dev', raw_path=?1 WHERE id=?2", rusqlite::params![path.to_str().unwrap(), id])?;
         repo::actions::enqueue(conn, 1, "append_sent", Some(id), Some(thread), &serde_json::json!({}), None)?;
@@ -53,14 +53,28 @@ enum Reply {
 struct Server {
     port: u16,
     appends: Arc<AtomicUsize>,
+    /// The flags the last APPEND gave.
+    append_flags: Arc<std::sync::Mutex<String>>,
     task: tokio::task::JoinHandle<()>,
 }
 impl Server {
     async fn start(reply: Reply, existing: bool, marker_preserved: bool) -> Self {
+        Self::start_keeping(reply, existing, marker_preserved, false).await
+    }
+
+    /// A server whose Sent folder keeps new keywords when `keywords`.
+    async fn start_keeping(
+        reply: Reply,
+        existing: bool,
+        marker_preserved: bool,
+        keywords: bool,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let appends = Arc::new(AtomicUsize::new(0));
         let count = appends.clone();
+        let append_flags = Arc::new(std::sync::Mutex::new(String::new()));
+        let flags_seen = append_flags.clone();
         let task = tokio::spawn(async move {
             let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
                 rustls::crypto::ring::default_provider(),
@@ -91,25 +105,35 @@ impl Server {
                         format!("* CAPABILITY IMAP4rev1 UIDPLUS\r\n{tag} OK capabilities\r\n")
                     } else if command.starts_with("SELECT ") {
                         // The receipt must win over UIDNEXT, including concurrent deliveries.
+                        let kept = if keywords {
+                            "* OK [PERMANENTFLAGS (\\Seen \\*)] kept\r\n"
+                        } else {
+                            ""
+                        };
                         format!(
-                            "* FLAGS (\\Seen)\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 7] valid\r\n* OK [UIDNEXT 40] next\r\n{tag} OK selected\r\n"
+                            "* FLAGS (\\Seen)\r\n* 1 EXISTS\r\n{kept}* OK [UIDVALIDITY 7] valid\r\n* OK [UIDNEXT 40] next\r\n{tag} OK selected\r\n"
                         )
                     } else if command.starts_with("UID SEARCH HEADER ") {
                         let found = stored
                             && marker_preserved
-                            && command.contains("X-Hermes-Submission-ID");
+                            && command.contains("X-Flectar-Submission-ID");
                         format!(
                             "* SEARCH{}\r\n{tag} OK searched\r\n",
                             if found { " 99" } else { "" }
                         )
                     } else if command.starts_with("UID FETCH ") {
-                        assert!(command.contains("X-HERMES-SUBMISSION-ID"));
-                        let header = "Message-ID: <rewritten@server>\r\nX-Hermes-Submission-ID: submission@test.dev\r\nSubject: Status\r\n\r\n";
+                        assert!(command.contains("X-FLECTAR-SUBMISSION-ID"));
+                        let header = "Message-ID: <rewritten@server>\r\nX-Flectar-Submission-ID: submission@test.dev\r\nSubject: Status\r\n\r\n";
                         format!(
-                            "* 1 FETCH (UID 99 FLAGS (\\Seen) BODY[HEADER.FIELDS (MESSAGE-ID X-HERMES-SUBMISSION-ID SUBJECT)] {{{}}}\r\n{header})\r\n{tag} OK fetched\r\n",
+                            "* 1 FETCH (UID 99 FLAGS (\\Seen) BODY[HEADER.FIELDS (MESSAGE-ID X-FLECTAR-SUBMISSION-ID SUBJECT)] {{{}}}\r\n{header})\r\n{tag} OK fetched\r\n",
                             header.len()
                         )
                     } else if command.starts_with("APPEND ") {
+                        *flags_seen.lock().unwrap() = command
+                            .split_once('(')
+                            .and_then(|(_, rest)| rest.split_once(')'))
+                            .map(|(flags, _)| flags.to_owned())
+                            .unwrap_or_default();
                         if matches!(reply, Reply::Reject) {
                             stream
                                 .write_all(format!("{tag} NO [OVERQUOTA] rejected\r\n").as_bytes())
@@ -149,6 +173,7 @@ impl Server {
         Self {
             port,
             appends,
+            append_flags,
             task,
         }
     }
@@ -162,8 +187,7 @@ impl Server {
             },
             &MailConnectionSettings {
                 trusted_certificate_pem: CERT.into(),
-                imap_security: ConnectionSecurity::Tls,
-                ..Default::default()
+                ..MailConnectionSettings::new(ConnectionSecurity::Tls, ConnectionSecurity::Tls)
             },
         )
         .await
@@ -294,7 +318,7 @@ async fn sent_receipt_does_not_undo_moves_or_use_stale_uidvalidity() {
         let action_copy = action.clone();
         core.db.write(move |c| {
             if moved {
-                c.execute("INSERT INTO folders (id, account_id, imap_name, role) VALUES (2,1,'Trash','trash')", [])?;
+                c.execute("INSERT INTO folders (id, account_id, path, role) VALUES (2,1,'Trash','trash')", [])?;
                 c.execute("UPDATE messages SET folder_id=2", [])?;
             } else { c.execute("UPDATE folders SET uidvalidity=8", [])?; }
             finish_sent_filing_in_db(c, &action_copy, 1, Some(7), Some(99))
@@ -326,4 +350,70 @@ async fn sent_copy_policy_setting_preserves_other_account_settings() {
         .unwrap();
     assert_eq!(settings.sent_copy_policy, SentCopyPolicy::Client);
     assert_eq!(settings.mail_history, MailHistory::OneYear);
+}
+
+#[tokio::test]
+async fn message_format_setting_preserves_other_account_settings() {
+    let (_temp, core, _, _) = local_outgoing().await;
+    core.set_account_sent_copy_policy(1, SentCopyPolicy::Client)
+        .await
+        .unwrap();
+    core.set_account_message_format(1, MessageFormat::PlainText, false)
+        .await
+        .unwrap();
+    let settings = core
+        .db
+        .read(|c| Ok(repo::accounts::get_config(c, 1)?.unwrap().settings))
+        .await
+        .unwrap();
+    assert_eq!(settings.message_format, MessageFormat::PlainText);
+    assert!(!settings.plain_text_replies);
+    assert_eq!(settings.sent_copy_policy, SentCopyPolicy::Client);
+}
+
+#[tokio::test]
+async fn only_pop3_accounts_remove_mail_from_their_server() {
+    let (_temp, core, _, _) = local_outgoing().await;
+    let refused = core
+        .set_account_keep_on_server(1, KeepOnServer::UntilDeleted)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("POP3"), "{refused}");
+    let settings = core
+        .db
+        .read(|c| Ok(repo::accounts::get_config(c, 1)?.unwrap().settings))
+        .await
+        .unwrap();
+    assert_eq!(settings.keep_on_server, KeepOnServer::Always);
+}
+
+#[tokio::test]
+async fn a_copy_that_asks_for_a_receipt_is_kept_as_answered_where_the_folder_can() {
+    for keywords in [true, false] {
+        let (_temp, core, config, action) = local_outgoing().await;
+        let id = action.message_id.unwrap();
+        core.db
+            .write(move |conn| {
+                conn.execute(
+                    "UPDATE messages SET receipt_to = '[{\"email\":\"me@test.dev\"}]' WHERE id = ?1",
+                    [id],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let server = Server::start_keeping(Reply::Receipt, false, false, keywords).await;
+        let mut session = server.connect().await;
+        append_sent_action(&core.sync_ctx(), &config, &mut session, &action)
+            .await
+            .unwrap();
+        let flags = server.append_flags.lock().unwrap().clone();
+        // RFC 3503 section 3.3, only where PERMANENTFLAGS keeps the keyword.
+        let expected = if keywords {
+            "\\Seen $MDNSent"
+        } else {
+            "\\Seen"
+        };
+        assert_eq!(flags, expected, "keywords kept: {keywords}");
+    }
 }

@@ -27,8 +27,8 @@ impl Paths {
             )
         })?;
         Ok(Self::new(
-            data_root.join(crate::brand::SLUG),
-            cache_root.join(crate::brand::SLUG),
+            data_root.join("flectar-mail"),
+            cache_root.join("flectar-mail"),
         ))
     }
 
@@ -44,18 +44,23 @@ impl Paths {
     }
 
     pub fn db_file(&self) -> PathBuf {
-        self.data_dir.join("mail.db")
+        self.data_dir.join("flectar-mail.db")
     }
 
     /// Calendar data lives in its own SQLite database so large mailbox writes,
     /// FTS maintenance, and mail backfills never contend with calendar reads or
     /// sync bookkeeping.
     pub fn calendar_db_file(&self) -> PathBuf {
-        self.data_dir.join("calendar.db")
+        self.data_dir.join("flectar-calendar.db")
     }
 
     pub fn files_db_file(&self) -> PathBuf {
-        self.data_dir.join("files.db")
+        self.data_dir.join("flectar-files.db")
+    }
+
+    /// Which keyring service holds this profile's secrets, on desktops.
+    pub fn keyring_file(&self) -> PathBuf {
+        self.data_dir.join("keyring.json")
     }
     pub fn files_cache_dir(&self, account_id: i64) -> PathBuf {
         self.cache_dir.join("files").join(account_id.to_string())
@@ -84,9 +89,20 @@ impl Paths {
         [self.cache_dir.join("warm-start-mailbox-v2.json")]
     }
 
+    /// Directory holding every account's [`Self::mail_dir`].
+    pub fn mail_root(&self) -> PathBuf {
+        self.data_dir.join("mail")
+    }
+
     /// Directory for raw .eml files of one account.
     pub fn mail_dir(&self, account_id: i64) -> PathBuf {
-        self.data_dir.join("mail").join(account_id.to_string())
+        self.mail_root().join(account_id.to_string())
+    }
+
+    /// Directory for the raw messages being copied or moved to another
+    /// account.
+    pub fn transfers_dir(&self) -> PathBuf {
+        self.data_dir.join("transfers")
     }
 
     /// Directory for extracted attachment files.
@@ -130,10 +146,6 @@ impl Paths {
         }
         Ok(())
     }
-
-    fn mail_root(&self) -> PathBuf {
-        self.data_dir.join("mail")
-    }
 }
 
 #[cfg(test)]
@@ -145,10 +157,10 @@ mod tests {
         let root = std::path::Path::new("/private/app");
         let paths = Paths::new(root.join("data"), root.join("cache"));
 
-        assert_eq!(paths.db_file(), root.join("data/mail.db"));
+        assert_eq!(paths.db_file(), root.join("data/flectar-mail.db"));
         assert_eq!(
             paths.calendar_db_file(),
-            root.join("data/calendar.db")
+            root.join("data/flectar-calendar.db")
         );
         assert_eq!(
             paths.warm_start_file(),

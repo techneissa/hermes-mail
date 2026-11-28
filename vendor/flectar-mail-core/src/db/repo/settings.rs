@@ -29,6 +29,7 @@ pub fn set(conn: &Connection, settings: &Settings) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::testutil;
+    use crate::models::MarkRead;
 
     #[test]
     fn defaults_when_unset_and_roundtrip() {
@@ -38,16 +39,23 @@ mod tests {
         assert_eq!(d.sync_interval_minutes, 5);
         assert!(d.auto_advance);
         assert!(d.auto_labels_enabled);
-        assert!(d.mark_read_on_open);
+        assert_eq!(d.mark_read, MarkRead::Immediately);
         assert!(!d.load_remote_images);
         assert!(!d.monochrome_sidebar_icons);
+        assert_eq!(d.app_icon, crate::models::AppIcon::Orange);
         assert!(d.show_avatars);
         assert!(d.group_mail_by_date);
+        assert!(d.show_tabs);
+        assert!(d.conversation_view);
         assert!(d.collect_outgoing_contacts);
         assert!(!d.collect_incoming_contacts);
         assert!(!d.contact_suggest_all_accounts);
         assert!(d.suggest_learned_contacts);
+        assert!(d.spelling_enabled);
+        assert_eq!(d.spelling_languages, None);
         assert_eq!(d.workspace_layout, "default");
+        assert_eq!(d.compose_font, "default");
+        assert_eq!(d.compose_text_size, "normal");
         assert_eq!(d.calendar_week_start, "monday");
         assert_eq!(d.theme_preset, "default");
         assert_eq!(
@@ -56,7 +64,9 @@ mod tests {
         );
         assert_eq!(d.custom_theme.light_primary, "#0969DA");
         assert!(d.mail_profiles.is_empty());
+        assert!(d.active_mail_profile.is_none());
         assert!(!d.show_account_badges);
+        assert!(d.download_directory.is_empty());
 
         let mut s = d.clone();
         s.theme = "carbon".into();
@@ -64,11 +74,15 @@ mod tests {
         s.calendar_week_start = "sunday".into();
         s.notifications_enabled = false;
         s.monochrome_sidebar_icons = true;
+        s.app_icon = crate::models::AppIcon::Graphite;
         s.show_avatars = false;
         s.group_mail_by_date = false;
+        s.show_tabs = false;
+        s.conversation_view = false;
         s.workspace_layout = "minimal".into();
         s.contact_suggest_all_accounts = true;
         s.theme_preset = "teal".into();
+        s.download_directory = "/srv/downloads".into();
         s.custom_theme.light_primary = "#006B7A".into();
         s.signature_list.push(crate::models::Signature {
             id: "a".into(),
@@ -100,6 +114,9 @@ mod tests {
             color: "#3B82F6".into(),
             account_ids: vec![1, 2],
         });
+        s.active_mail_profile = Some("work".into());
+        s.spelling_enabled = false;
+        s.spelling_languages = Some(vec!["en_GB".into(), "de_DE".into()]);
         set(&c, &s).unwrap();
 
         let back = get(&c).unwrap();
@@ -111,16 +128,23 @@ mod tests {
         assert_eq!(back.calendar_week_start, "sunday");
         assert!(!back.notifications_enabled);
         assert!(back.monochrome_sidebar_icons);
+        assert_eq!(back.app_icon, crate::models::AppIcon::Graphite);
         assert!(!back.show_avatars);
         assert!(!back.group_mail_by_date);
+        assert!(!back.show_tabs);
+        assert!(!back.conversation_view);
         assert!(back.contact_suggest_all_accounts);
         assert_eq!(back.workspace_layout, "minimal");
         assert_eq!(back.theme_preset, "teal");
+        assert_eq!(back.download_directory, "/srv/downloads");
         assert_eq!(back.custom_theme.light_primary, "#006B7A");
         assert_eq!(back.signature_list.len(), 1);
         assert_eq!(back.signature_list[0].html, "<b>Dean</b>");
         assert_eq!(back.ai_automation_rules, s.ai_automation_rules);
         assert_eq!(back.mail_profiles, s.mail_profiles);
+        assert_eq!(back.active_mail_profile.as_deref(), Some("work"));
+        assert!(!back.spelling_enabled);
+        assert_eq!(back.spelling_languages, s.spelling_languages);
         assert_eq!(
             back.signature_defaults
                 .get("1")
@@ -142,15 +166,22 @@ mod tests {
         let s = get(&c).unwrap();
         assert_eq!(s.theme, "snow");
         assert_eq!(s.undo_send_seconds, 20);
+        assert_eq!(s.compose_font, "default");
+        assert_eq!(s.compose_text_size, "normal");
         assert!(s.load_remote_images);
-        assert!(s.mark_read_on_open);
+        assert_eq!(s.mark_read, MarkRead::Immediately);
         assert!(!s.monochrome_sidebar_icons);
+        assert_eq!(s.app_icon, crate::models::AppIcon::Orange);
         assert!(s.show_avatars);
         assert!(s.group_mail_by_date);
+        assert!(s.show_tabs);
+        assert!(s.conversation_view);
         assert!(s.collect_outgoing_contacts);
         assert!(!s.collect_incoming_contacts);
         assert!(!s.contact_suggest_all_accounts);
         assert!(s.suggest_learned_contacts);
+        assert!(s.spelling_enabled);
+        assert_eq!(s.spelling_languages, None);
         assert_eq!(s.workspace_layout, "default");
         assert_eq!(s.calendar_week_start, "monday");
         assert_eq!(s.theme_preset, "default");
@@ -161,10 +192,10 @@ mod tests {
         assert!(s.auto_labels_enabled);
         assert!(s.ai_automation_rules.is_empty());
         assert!(s.mail_profiles.is_empty());
+        assert!(s.active_mail_profile.is_none());
         assert!(!s.show_account_badges);
-        assert!(!s.ai_model_instant.is_empty());
-        assert!(!s.ai_model_cheap.is_empty());
-        assert!(!s.ai_model_intelligent.is_empty());
+        assert!(s.download_directory.is_empty());
+        assert!(!s.ai.ready());
     }
 
     #[test]
