@@ -240,7 +240,13 @@ fn migration_indexes_existing_attachments_without_losing_mail() {
     conn.execute_batch(include_str!("../db/migrations/001_init.sql"))
         .unwrap();
     conn.pragma_update(None, "user_version", 1).unwrap();
-    crate::db::testutil::seed_account(&conn);
+    conn.execute_batch(
+        "INSERT INTO accounts (id, email, provider, auth_kind, username, imap_host,
+                               imap_port, smtp_host, smtp_port, created_at)
+           VALUES (1, 'me@test.dev', 'imap', 'password', 'me', 'h', 993, 'h', 587, 0);
+         INSERT INTO folders (id, account_id, imap_name, role) VALUES (1, 1, 'INBOX', 'inbox');",
+    )
+    .unwrap();
     let (_, message) =
         crate::db::testutil::seed_message(&conn, "person@example.com", "Existing mail", false);
     conn.execute(
@@ -270,7 +276,8 @@ async fn discovery_follows_only_same_origin_redirects() {
         ),
     ])
     .await;
-    let t = transport::Transport::new(&base, "user", "secret").unwrap();
+    let t =
+        transport::Transport::new(crate::net::proxy::Owner::App, &base, "user", "secret").unwrap();
     assert_eq!(
         t.discover(&format!("{base}/.well-known/jmap"))
             .await
@@ -284,7 +291,8 @@ async fn discovery_follows_only_same_origin_redirects() {
         String::new(),
     )])
     .await;
-    let t = transport::Transport::new(&base, "user", "secret").unwrap();
+    let t =
+        transport::Transport::new(crate::net::proxy::Owner::App, &base, "user", "secret").unwrap();
     assert!(
         t.discover(&format!("{base}/.well-known/jmap"))
             .await
@@ -309,7 +317,8 @@ async fn discovery_resolves_templates_from_final_redirect_location() {
         ),
     ])
     .await;
-    let transport = transport::Transport::new(&base, "user", "secret").unwrap();
+    let transport =
+        transport::Transport::new(crate::net::proxy::Owner::App, &base, "user", "secret").unwrap();
     let session = transport
         .discover(&format!("{base}/.well-known/jmap"))
         .await
@@ -473,7 +482,9 @@ async fn streamed_upload_pins_length_and_reports_progress_across_tasks() {
         .unwrap();
     let (base, requests) = server(vec![(201, String::new(), String::new())]).await;
     tokio::spawn(async move {
-        reqwest::Client::new()
+        crate::net::tls::client_builder()
+            .build()
+            .unwrap()
             .put(base)
             .header("Content-Length", length)
             .body(body)

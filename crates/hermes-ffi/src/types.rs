@@ -58,7 +58,7 @@ pub enum MailProvider {
 impl From<models::Provider> for MailProvider {
     fn from(p: models::Provider) -> Self {
         match p {
-            models::Provider::Imap => MailProvider::Imap,
+            models::Provider::Generic => MailProvider::Imap,
             models::Provider::Gmail => MailProvider::Gmail,
             models::Provider::Microsoft => MailProvider::Microsoft,
         }
@@ -68,7 +68,7 @@ impl From<models::Provider> for MailProvider {
 impl From<MailProvider> for models::Provider {
     fn from(p: MailProvider) -> Self {
         match p {
-            MailProvider::Imap => models::Provider::Imap,
+            MailProvider::Imap => models::Provider::Generic,
             MailProvider::Gmail => models::Provider::Gmail,
             MailProvider::Microsoft => models::Provider::Microsoft,
         }
@@ -122,12 +122,35 @@ impl From<PasswordAccount> for models::AddPasswordAccountArgs {
             password: a.password,
             mail_protocol: models::MailProtocol::Imap,
             jmap_url: String::new(),
-            imap_host: a.imap_host,
-            imap_port: a.imap_port,
+            incoming_host: a.imap_host,
+            incoming_port: a.imap_port,
             smtp_host: a.smtp_host,
             smtp_port: a.smtp_port,
-            connection: models::MailConnectionSettings::default(),
+            smtp_password: None,
+            connection: models::MailConnectionSettings::new(
+                imap_security(a.imap_port),
+                smtp_security(a.smtp_port),
+            ),
         }
+    }
+}
+
+/// The security the old engine's "auto" mode chose: STARTTLS on IMAP's
+/// plain port 143, TLS from the first byte otherwise. Never unencrypted.
+fn imap_security(port: u16) -> models::ConnectionSecurity {
+    if port == 143 {
+        models::ConnectionSecurity::Starttls
+    } else {
+        models::ConnectionSecurity::Tls
+    }
+}
+
+/// As [`imap_security`] for SMTP: TLS on port 465, STARTTLS otherwise.
+fn smtp_security(port: u16) -> models::ConnectionSecurity {
+    if port == 465 {
+        models::ConnectionSecurity::Tls
+    } else {
+        models::ConnectionSecurity::Starttls
     }
 }
 
@@ -224,11 +247,13 @@ pub struct MessageRow {
 
 impl From<models::ThreadSummary> for MessageRow {
     fn from(t: models::ThreadSummary) -> Self {
-        let sender = pick_sender(&t.participants, &t.account_email, &t.account_addresses);
+        // Local mail has no account address.
+        let account_email = t.account_email.unwrap_or_default();
+        let sender = pick_sender(&t.participants, &account_email, &t.account_addresses);
         MessageRow {
             thread_id: t.id,
             account_id: t.account_id,
-            account_email: t.account_email,
+            account_email,
             subject: t.subject,
             snippet: t.snippet,
             sender,
@@ -395,6 +420,7 @@ impl HermesEvent {
                 account_id,
                 sync_state,
                 sync_error,
+                ..
             } => HermesEvent::AccountState {
                 account_id,
                 state: sync_state,

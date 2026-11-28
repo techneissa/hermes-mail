@@ -11,6 +11,12 @@ kept unchanged in vendor/flectar-mail-core/LICENSE and LICENSING.md. The
 upstream commit and every change Hermes makes to that copy are listed in
 vendor/flectar-mail-core/UPSTREAM.md.
 
+vendor/jmap-client/ is Flectar Mail's patched copy of the `jmap-client` crate,
+copyright Stalwart Labs LLC, licensed under the Apache License, version 2.0, or
+the MIT licence, at your option (vendor/jmap-client/LICENSE-APACHE and
+LICENSE-MIT). Its source and patches are listed in
+vendor/jmap-client/UPSTREAM.md.
+
 "Flectar" and "Flectar Mail" are trademarks of Flectar. Hermes Mail uses them
 only to state where its code comes from.
 

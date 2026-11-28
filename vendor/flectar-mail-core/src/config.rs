@@ -57,6 +57,11 @@ impl Paths {
     pub fn files_db_file(&self) -> PathBuf {
         self.data_dir.join("files.db")
     }
+
+    /// Which keyring service holds this profile's secrets, on desktops.
+    pub fn keyring_file(&self) -> PathBuf {
+        self.data_dir.join("keyring.json")
+    }
     pub fn files_cache_dir(&self, account_id: i64) -> PathBuf {
         self.cache_dir.join("files").join(account_id.to_string())
     }
@@ -84,9 +89,20 @@ impl Paths {
         [self.cache_dir.join("warm-start-mailbox-v2.json")]
     }
 
+    /// Directory holding every account's [`Self::mail_dir`].
+    pub fn mail_root(&self) -> PathBuf {
+        self.data_dir.join("mail")
+    }
+
     /// Directory for raw .eml files of one account.
     pub fn mail_dir(&self, account_id: i64) -> PathBuf {
-        self.data_dir.join("mail").join(account_id.to_string())
+        self.mail_root().join(account_id.to_string())
+    }
+
+    /// Directory for the raw messages being copied or moved to another
+    /// account.
+    pub fn transfers_dir(&self) -> PathBuf {
+        self.data_dir.join("transfers")
     }
 
     /// Directory for extracted attachment files.
@@ -129,10 +145,6 @@ impl Paths {
             std::fs::set_permissions(&self.cache_dir, std::fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
-    }
-
-    fn mail_root(&self) -> PathBuf {
-        self.data_dir.join("mail")
     }
 }
 

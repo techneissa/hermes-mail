@@ -1,5 +1,6 @@
 [workspace]
 members = ["vendor/flectar-mail-core", "crates/hermes-ffi", "crates/uniffi-bindgen"]
+exclude = ["vendor/jmap-client"]
 resolver = "3"
 
 # The vendored core inherits these through `workspace = true`. Keep them equal
@@ -12,6 +13,11 @@ thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
+
+# Upstream's patched jmap-client: the core sets its proxy and TLS settings and
+# turns off compressed responses (vendor/jmap-client/UPSTREAM.md).
+[patch.crates-io]
+jmap-client = { path = "vendor/jmap-client" }
 
 [profile.release]
 opt-level = 3

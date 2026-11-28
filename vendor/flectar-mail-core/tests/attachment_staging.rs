@@ -42,7 +42,10 @@ fn draft_args(account_id: i64, atts: Vec<DraftAttachmentIn>) -> SaveDraftArgs {
         body_html: None,
         mode: "new".into(),
         in_reply_to_message_id: None,
+        in_reply_to_header: None,
         attachments: atts,
+        request_read_receipt: false,
+        importance: Default::default(),
     }
 }
 
@@ -63,9 +66,9 @@ async fn save_draft_stages_external_file_into_app_dir() {
         .write(|conn| {
             conn.execute_batch(
                 "INSERT INTO accounts
-                   (id,email,provider,auth_kind,username,imap_host,imap_port,smtp_host,smtp_port,created_at)
-                   VALUES (1,'me@example.com','imap','password','me','h',993,'h',465,0);
-                 INSERT INTO folders (id,account_id,imap_name,role)
+                   (id,email,provider,auth_kind,username,incoming_host,incoming_port,smtp_host,smtp_port,created_at,mail_protocol,settings_json)
+                   VALUES (1,'me@example.com','generic','password','me','h',993,'h',465,0,'imap','{\"connection\":{\"incomingSecurity\":\"tls\",\"smtpSecurity\":\"tls\"}}');
+                 INSERT INTO folders (id,account_id,path,role)
                    VALUES (1,1,'Drafts','drafts');",
             )?;
             Ok(())
@@ -80,6 +83,7 @@ async fn save_draft_stages_external_file_into_app_dir() {
             vec![DraftAttachmentIn {
                 file_path: secret.to_string_lossy().into_owned(),
                 filename: "secret.txt".into(),
+                mime_type: None,
             }],
         ))
         .await
@@ -115,9 +119,9 @@ async fn save_draft_neutralizes_traversal_filename_and_is_idempotent() {
         .write(|conn| {
             conn.execute_batch(
                 "INSERT INTO accounts
-                   (id,email,provider,auth_kind,username,imap_host,imap_port,smtp_host,smtp_port,created_at)
-                   VALUES (1,'me@example.com','imap','password','me','h',993,'h',465,0);
-                 INSERT INTO folders (id,account_id,imap_name,role)
+                   (id,email,provider,auth_kind,username,incoming_host,incoming_port,smtp_host,smtp_port,created_at,mail_protocol,settings_json)
+                   VALUES (1,'me@example.com','generic','password','me','h',993,'h',465,0,'imap','{\"connection\":{\"incomingSecurity\":\"tls\",\"smtpSecurity\":\"tls\"}}');
+                 INSERT INTO folders (id,account_id,path,role)
                    VALUES (1,1,'Drafts','drafts');",
             )?;
             Ok(())
@@ -132,6 +136,7 @@ async fn save_draft_neutralizes_traversal_filename_and_is_idempotent() {
             vec![DraftAttachmentIn {
                 file_path: src.to_string_lossy().into_owned(),
                 filename: "../../../../etc/evil".into(),
+                mime_type: None,
             }],
         ))
         .await
@@ -155,6 +160,7 @@ async fn save_draft_neutralizes_traversal_filename_and_is_idempotent() {
                 vec![DraftAttachmentIn {
                     file_path: staged.clone(),
                     filename: "evil".into(),
+                    mime_type: None,
                 }],
             )
         })

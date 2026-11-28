@@ -5,6 +5,10 @@ use crate::models::Provider;
 /// the default GOOGLE scopes: mail-only accounts should not be asked for it.
 pub const GOOGLE_CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/calendar";
 
+/// Incremental-consent scope for Google Contacts (CardDAV access), asked for
+/// only when the account connects its contacts, as the calendar's is.
+pub const GOOGLE_CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/carddav";
+
 /// Incremental-consent scope (Microsoft Graph) for creating Teams meetings.
 /// Kept out of the default MICROSOFT scopes: those all target
 /// `outlook.office.com`, and Microsoft issues a single-resource access token,
@@ -17,6 +21,20 @@ pub const MS_ONLINE_MEETINGS_SCOPE: &str = "https://graph.microsoft.com/OnlineMe
 /// user's Outlook / Microsoft 365 calendar, so events created in the app show
 /// up in Outlook and Teams. Same single-resource caveat as the meetings scope.
 pub const MS_CALENDARS_SCOPE: &str = "https://graph.microsoft.com/Calendars.ReadWrite";
+/// Reading and changing a Microsoft mailbox's settings, such as its automatic
+/// replies (#239). It needs no admin consent and works for personal accounts.
+pub const MS_MAILBOX_SETTINGS_SCOPE: &str = "https://graph.microsoft.com/MailboxSettings.ReadWrite";
+
+/// Incremental-consent scope for Google Drive, to send large files by link. It reaches only
+/// files the app made, and Google counts it as non-sensitive.
+pub const GOOGLE_DRIVE_FILE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
+/// Changing Gmail settings such as the vacation responder, for automatic
+/// replies (#239). Reading them needs only the mail scope.
+pub const GMAIL_SETTINGS_SCOPE: &str = "https://www.googleapis.com/auth/gmail.settings.basic";
+
+/// Incremental-consent scope (Microsoft Graph) for OneDrive, to send large files by link.
+/// Same single-resource caveat as the meetings scope.
+pub const MS_FILES_SCOPE: &str = "https://graph.microsoft.com/Files.ReadWrite";
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -59,7 +77,7 @@ pub fn for_provider(p: Provider) -> Option<&'static OAuthProviderConfig> {
     match p {
         Provider::Gmail => Some(&GOOGLE),
         Provider::Microsoft => Some(&MICROSOFT),
-        Provider::Imap => None,
+        Provider::Generic => None,
     }
 }
 
@@ -87,7 +105,7 @@ pub fn validate_client_id(provider: Provider, client_id: &str) -> Result<()> {
                 && !id.eq_ignore_ascii_case("test.apps.googleusercontent.com")
                 && !id.chars().any(|ch| ch.is_whitespace() || ch.is_control())
         }
-        Provider::Imap => false,
+        Provider::Generic => false,
     };
     if valid {
         Ok(())
@@ -95,7 +113,7 @@ pub fn validate_client_id(provider: Provider, client_id: &str) -> Result<()> {
         Err(CoreError::Auth(match provider {
             Provider::Microsoft => "Enter the Microsoft Application (client) ID from your app registration in Sign-in settings; it must be a nonzero GUID, not a placeholder.".into(),
             Provider::Gmail => "Enter your Google OAuth client ID in Sign-in settings; a test placeholder cannot be used for sign-in.".into(),
-            Provider::Imap => "provider does not use oauth".into(),
+            Provider::Generic => "provider does not use oauth".into(),
         }))
     }
 }
@@ -154,11 +172,12 @@ pub fn set_configured(provider: Provider, client_id: &str, client_secret: &str) 
 }
 
 fn bundled_credentials(provider: Provider) -> Option<(String, Option<String>)> {
+    // build.rs fills these from the mobile platform's own registrations.
     #[cfg(mobile)]
     let (client_id, client_secret) = match provider {
-        Provider::Gmail => (option_env!("FLECTAR_GOOGLE_ANDROID_CLIENT_ID"), None),
-        Provider::Microsoft => (option_env!("FLECTAR_MICROSOFT_ANDROID_CLIENT_ID"), None),
-        Provider::Imap => return None,
+        Provider::Gmail => (option_env!("FLECTAR_MOBILE_GOOGLE_CLIENT_ID"), None),
+        Provider::Microsoft => (option_env!("FLECTAR_MOBILE_MICROSOFT_CLIENT_ID"), None),
+        Provider::Generic => return None,
     };
     #[cfg(desktop)]
     let (client_id, client_secret) = match provider {
@@ -167,11 +186,32 @@ fn bundled_credentials(provider: Provider) -> Option<(String, Option<String>)> {
             option_env!("FLECTAR_GOOGLE_DESKTOP_CLIENT_SECRET"),
         ),
         Provider::Microsoft => (option_env!("FLECTAR_MICROSOFT_DESKTOP_CLIENT_ID"), None),
-        Provider::Imap => return None,
+        Provider::Generic => return None,
     };
     // Invalid build-time defaults must not enable the sign-in buttons. Runtime
     // or user configuration may still provide a real registration.
     checked_credentials(provider, client_id?, client_secret).ok()
+}
+
+/// The custom-scheme redirect of a Google iOS OAuth client: its client ID
+/// reversed into a URL scheme, as Google's own iOS libraries use.
+pub fn google_reversed_client_id_redirect(client_id: &str) -> Result<String> {
+    client_id
+        .trim()
+        .strip_suffix(".apps.googleusercontent.com")
+        .filter(|id| {
+            !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        .map(|id| format!("com.googleusercontent.apps.{id}:/oauth2redirect"))
+        .ok_or_else(|| {
+            CoreError::Auth(
+                "Google sign-in here needs an iOS OAuth client ID ending in .apps.googleusercontent.com"
+                    .into(),
+            )
+        })
 }
 
 pub fn has_bundled_credentials(provider: Provider) -> bool {
@@ -201,7 +241,7 @@ pub fn resolve_credentials(provider: Provider) -> Result<(String, Option<String>
             Some("FLECTAR_MAIL_GOOGLE_CLIENT_SECRET"),
         ),
         Provider::Microsoft => ("FLECTAR_MAIL_MS_CLIENT_ID", None),
-        Provider::Imap => {
+        Provider::Generic => {
             return Err(CoreError::Auth("provider does not use oauth".into()));
         }
     };
@@ -215,7 +255,7 @@ pub fn resolve_credentials(provider: Provider) -> Result<(String, Option<String>
         return checked_credentials(provider, &id, secret.as_deref());
     }
     Err(CoreError::Auth(format!(
-        "no OAuth app configured for {}: use custom OAuth credentials in Settings → General, or build with {}",
+        "no app keys for {} on this device: add them under OAuth app credentials in Settings → Accounts, or build with {}",
         provider.as_str(),
         bundled_client_id_env(provider)
     )))
@@ -224,15 +264,15 @@ pub fn resolve_credentials(provider: Provider) -> Result<(String, Option<String>
 fn bundled_client_id_env(provider: Provider) -> &'static str {
     #[cfg(mobile)]
     return match provider {
-        Provider::Gmail => "FLECTAR_GOOGLE_ANDROID_CLIENT_ID",
-        Provider::Microsoft => "FLECTAR_MICROSOFT_ANDROID_CLIENT_ID",
-        Provider::Imap => "",
+        Provider::Gmail => env!("FLECTAR_MOBILE_GOOGLE_CLIENT_ID_SOURCE"),
+        Provider::Microsoft => env!("FLECTAR_MOBILE_MICROSOFT_CLIENT_ID_SOURCE"),
+        Provider::Generic => "",
     };
     #[cfg(desktop)]
     match provider {
         Provider::Gmail => GOOGLE.client_id_env,
         Provider::Microsoft => MICROSOFT.client_id_env,
-        Provider::Imap => "",
+        Provider::Generic => "",
     }
 }
 
@@ -270,6 +310,25 @@ mod tests {
             assert!(secret.is_none());
         }
         assert!(validate_custom_client_id(Provider::Microsoft, "  ").is_ok());
+    }
+
+    #[test]
+    fn google_ios_clients_redirect_to_their_reversed_client_id() {
+        assert_eq!(
+            google_reversed_client_id_redirect(" 1234-abc9.apps.googleusercontent.com ").unwrap(),
+            "com.googleusercontent.apps.1234-abc9:/oauth2redirect"
+        );
+        // Anything else would not form a valid URL scheme.
+        for id in [
+            "",
+            ".apps.googleusercontent.com",
+            "1234-abc9",
+            "1234 abc.apps.googleusercontent.com",
+            "1234/abc.apps.googleusercontent.com",
+            "1234_abc.apps.googleusercontent.com",
+        ] {
+            assert!(google_reversed_client_id_redirect(id).is_err(), "{id:?}");
+        }
     }
 
     #[test]
@@ -336,6 +395,6 @@ mod tests {
 
     #[test]
     fn resolve_rejects_non_oauth_provider() {
-        assert!(resolve_credentials(Provider::Imap).is_err());
+        assert!(resolve_credentials(Provider::Generic).is_err());
     }
 }

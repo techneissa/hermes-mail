@@ -5,7 +5,7 @@
 
 use flectar_mail_core::db::repo;
 use flectar_mail_core::embed::store::VectorIndex;
-use flectar_mail_core::search::ParsedQuery;
+use flectar_mail_core::search::{Filter, ParsedQuery};
 use rusqlite::Connection;
 
 const MODEL: &str = "test";
@@ -17,9 +17,9 @@ fn seed() -> Connection {
     flectar_mail_core::db::migrations::run(&mut conn).unwrap();
 
     conn.execute_batch(
-        "INSERT INTO accounts (id,email,provider,auth_kind,username,imap_host,imap_port,smtp_host,smtp_port,created_at)
-           VALUES (1,'me@example.com','imap','password','me','h',993,'h',465,0);
-         INSERT INTO folders (id,account_id,imap_name,role) VALUES (1,1,'INBOX','inbox');
+        "INSERT INTO accounts (id,email,provider,auth_kind,username,incoming_host,incoming_port,smtp_host,smtp_port,created_at,mail_protocol,settings_json)
+           VALUES (1,'me@example.com','generic','password','me','h',993,'h',465,0,'imap','{\"connection\":{\"incomingSecurity\":\"tls\",\"smtpSecurity\":\"tls\"}}');
+         INSERT INTO folders (id,account_id,path,role) VALUES (1,1,'INBOX','inbox');
          INSERT INTO threads (id,account_id,subject_norm,last_message_at) VALUES (10,1,'apple pie recipe',100),(20,1,'quarterly earnings',200);
          INSERT INTO messages (id,account_id,thread_id,folder_id,uid,subject,from_name,from_addr,date,is_read,body_state,snippet)
            VALUES (100,1,10,1,1,'apple pie recipe','Chef','chef@example.com',100,1,'cached','apple pie'),
@@ -98,7 +98,7 @@ fn operator_filters_apply_to_semantic_hits() {
 
     // is:starred excludes msg101 (not starred), so the semantic hit is dropped.
     let q = ParsedQuery {
-        is_starred: Some(true),
+        filters: vec![Filter::Starred],
         ..Default::default()
     };
     let out = repo::search::hybrid(&conn, &q, &hits, 20).unwrap();

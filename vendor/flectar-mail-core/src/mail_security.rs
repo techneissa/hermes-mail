@@ -671,10 +671,9 @@ impl Gpg {
         let parsed = mail_parser::MessageParser::default()
             .parse(entity.as_slice())
             .ok_or_else(|| error("Decrypted MIME could not be parsed"))?;
-        let text = parsed
-            .body_text(0)
-            .map(|s| s.into_owned())
-            .unwrap_or_default();
+        // Read as other mail is, flowed paragraphs joined (RFC 3676), now
+        // that the cryptography had the text as it was sent.
+        let text = crate::mime::first_body_text(&parsed).unwrap_or_default();
         let attachment_count = parsed.attachments().count();
         let protection = if encrypted {
             "Decrypted; integrity verified."
@@ -744,7 +743,14 @@ impl Core {
             })
             .await?;
         let raw = if let Some(path) = path {
-            crate::file_io::read(path, MAX_CRYPTO_BYTES, "OpenPGP message").await?
+            self.read_original(
+                detail.account_id,
+                message_id,
+                &path,
+                MAX_CRYPTO_BYTES,
+                "OpenPGP message",
+            )
+            .await?
         } else if let Some(attachment) = detail.attachments.iter().find(|a| {
             a.filename
                 .as_deref()

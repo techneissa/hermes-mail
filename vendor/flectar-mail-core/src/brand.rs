@@ -14,3 +14,5 @@ pub const USER_AGENT: &str = concat!("Hermes-Mail/", env!("CARGO_PKG_VERSION"));
 pub const ICAL_PRODID: &str = "-//Hermes Mail//Hermes Mail Calendar//EN";
 /// Domain-like suffix for generated event UIDs.
 pub const UID_DOMAIN: &str = "hermes-mail";
+/// `User-Agent` for Gmail API requests, which Google asks to carry "gzip".
+pub const USER_AGENT_GZIP: &str = concat!("Hermes-Mail/", env!("CARGO_PKG_VERSION"), " (gzip)");

@@ -199,6 +199,7 @@ impl HermesCore {
                 thread_id: c.thread_id,
             }),
             limit: i64::from(limit),
+            order: models::ListOrder::NewestFirst,
         };
         let page = on_runtime(async move {
             core.list_threads(view, None, account_id, None, folder_id, page)
@@ -291,12 +292,16 @@ impl HermesCore {
                     body_html: message.body_html,
                     mode: "new".into(),
                     in_reply_to_message_id: None,
+                    in_reply_to_header: None,
                     attachments: Vec::new(),
+                    request_read_receipt: false,
+                    importance: models::Importance::Normal,
                 })
                 .await?;
             core.queue_send(models::QueueSendArgs {
                 draft_id,
                 send_at: Some(models::now_ms()),
+                remind_at: None,
             })
             .await
         })
@@ -310,7 +315,11 @@ impl HermesCore {
 
     pub async fn sync_now(&self, account_id: Option<i64>) -> Result<(), HermesError> {
         let core = self.core.clone();
-        on_runtime(async move { core.sync_now(account_id).await }).await
+        on_runtime(async move {
+            core.sync_accounts(account_id.as_ref().map(std::slice::from_ref))
+                .await
+        })
+        .await
     }
 }
 

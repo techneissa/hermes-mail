@@ -16,9 +16,27 @@ pub enum Category {
 }
 
 impl Category {
+    pub const ALL: [Category; 4] = [
+        Category::Marketing,
+        Category::News,
+        Category::Social,
+        Category::Pitch,
+    ];
+
+    /// The name the seed rows carry, which the interface shows in its own
+    /// language for as long as the label keeps it.
+    pub const fn default_name(self) -> &'static str {
+        match self {
+            Category::Marketing => "Marketing",
+            Category::News => "News",
+            Category::Social => "Social",
+            Category::Pitch => "Pitch",
+        }
+    }
+
     /// Stable keyword the seed rows carry; rows are resolved by keyword, not
     /// name, so users can rename the labels freely.
-    pub fn keyword(self) -> &'static str {
+    pub const fn keyword(self) -> &'static str {
         match self {
             Category::Marketing => "FlectarMailAutoMarketing",
             Category::News => "FlectarMailAutoNews",
@@ -186,7 +204,7 @@ fn label_id_for(conn: &Connection, category: Category) -> Result<Option<i64>> {
 
 pub fn sender_known(conn: &Connection, from_addr: &str) -> bool {
     conn.query_row(
-        "SELECT 1 FROM contacts WHERE email = ?1 COLLATE NOCASE LIMIT 1",
+        "SELECT 1 FROM contacts WHERE email = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM contact_values WHERE kind='EMAIL' AND value=?1 COLLATE NOCASE LIMIT 1",
         params![from_addr],
         |_| Ok(()),
     )

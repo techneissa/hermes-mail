@@ -7,7 +7,10 @@
 use flectar_mail_core::accounts::credentials::{CredentialStore, Slot};
 use flectar_mail_core::error::{CoreError, Result};
 
-const SLOTS: [Slot; 9] = [
+/// The slots an account's secrets live in, as upstream's keyring store
+/// deletes them, less the two Flectar Mail Sync slots this build never
+/// writes. CalDAV connection passwords are deleted with their connections.
+const SLOTS: [Slot; 11] = [
     Slot::Password,
     Slot::RefreshToken,
     Slot::AccessToken,
@@ -15,8 +18,10 @@ const SLOTS: [Slot; 9] = [
     Slot::OAuthClientSecret,
     Slot::OAuthBundle,
     Slot::AiApiKey,
-    Slot::CaldavPassword,
+    Slot::AccountCaldavPassword,
     Slot::CarddavPassword,
+    Slot::ProxyPassword,
+    Slot::SmtpPassword,
 ];
 
 pub struct KeychainStore {
@@ -31,7 +36,7 @@ impl KeychainStore {
     }
 
     fn entry(&self, account_id: i64, slot: Slot) -> Result<keyring::Entry> {
-        keyring::Entry::new(&self.service, &format!("{account_id}:{}", slot.as_str()))
+        keyring::Entry::new(&self.service, &format!("{account_id}:{}", slot.key()))
             .map_err(map_err)
     }
 }

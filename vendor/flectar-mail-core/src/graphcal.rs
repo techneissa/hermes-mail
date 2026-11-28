@@ -10,15 +10,16 @@
 //! kept in the calendar's `sync_token` column; a `410 Gone` restarts from a
 //! fresh window.
 
+use crate::caldav::route::PendingPush;
+use crate::caldav::sync::Synced;
 use crate::calendar::{IcsAttendee, IcsEvent};
 use crate::db::Db;
 use crate::db::repo;
-use crate::db::repo::calendar::SyncRow;
 use crate::error::{CoreError, Result};
-use crate::events::{CoreEvent, EventBus, NewEventInfo};
+use crate::events::NewEventInfo;
 use crate::graph;
-use crate::models::{Provider, now_ms};
-use crate::oauth::tokens::TokenProvider;
+use crate::models::now_ms;
+use crate::net::proxy::Owner;
 
 /// Delta windows are fixed at first sync: 90 days back, ~13 months ahead.
 /// Events outside the window arrive when the token eventually expires (410)
@@ -28,83 +29,65 @@ const WINDOW_FUTURE_MS: i64 = 400 * 86_400_000;
 const MAX_GRAPH_DELTA_PAGES: usize = 1_000;
 const MAX_NEW_EVENT_NOTIFICATIONS: usize = 1_000;
 
-/// One account's full Graph calendar cycle. Returns true when anything
-/// changed, mirroring `caldav::sync::sync_account`.
-pub async fn sync_account(
+/// One Microsoft connection's cycle, mirroring
+/// `caldav::sync::sync_connection`: its routed local changes first, so the
+/// pull sees (and agrees with) their results, then every enabled calendar.
+pub async fn sync_connection(
     db: &Db,
-    bus: &EventBus,
-    tokens: &TokenProvider,
+    token: &str,
     account_id: i64,
-) -> Result<bool> {
-    let token = tokens
-        .access_token_for_scope(
-            account_id,
-            Provider::Microsoft,
-            crate::oauth::providers::MS_CALENDARS_SCOPE,
-        )
-        .await?;
-
-    // Local changes first, so the pull sees (and agrees with) their results.
-    let pushed = push_dirty(db, &token, account_id).await?;
+    connection_id: i64,
+    pushes: &[PendingPush],
+) -> Result<Synced> {
+    let owner = Owner::Account(account_id);
+    let pushed = push_routed(db, owner, token, pushes).await?;
 
     let calendars = db
-        .read(move |conn| repo::caldav::list_calendars(conn, Some(account_id)))
+        .read(move |conn| repo::caldav::connection_calendars(conn, connection_id))
         .await?;
-    let mut changed_any = pushed;
-    let mut new_events: Vec<NewEventInfo> = Vec::new();
-
+    let mut synced = Synced {
+        changed: pushed,
+        ..Synced::default()
+    };
     for cal in calendars.into_iter().filter(|c| c.enabled) {
-        match sync_calendar(db, &token, account_id, cal.id, &cal.url).await {
+        match sync_calendar(db, token, account_id, cal.id, &cal.url).await {
             Ok((changed, fresh)) => {
-                changed_any |= changed;
-                let remaining = MAX_NEW_EVENT_NOTIFICATIONS.saturating_sub(new_events.len());
-                new_events.extend(fresh.into_iter().take(remaining));
+                synced.changed |= changed;
+                synced.add_new_events(fresh);
             }
-            Err(CoreError::NeedsReauth) => return Err(CoreError::NeedsReauth),
+            Err(error @ (CoreError::NeedsReauth | CoreError::Offline)) => return Err(error),
             Err(e) => {
                 tracing::warn!("graph calendar {} sync failed: {e}", cal.id);
-                let msg = e.to_string();
-                db.write(move |conn| repo::caldav::set_config_error(conn, account_id, Some(&msg)))
-                    .await?;
+                let name = cal.display_name.unwrap_or(cal.url);
+                synced.calendar_error.get_or_insert(format!("{name}: {e}"));
             }
         }
     }
-
-    if changed_any {
-        bus.emit(CoreEvent::CalendarUpdated { account_id });
-    }
-    if !new_events.is_empty() {
-        bus.emit(CoreEvent::CalendarEventsAdded {
-            account_id,
-            events: new_events,
-        });
-    }
-    Ok(changed_any)
+    Ok(synced)
 }
 
-/// Push every dirty/tombstoned row via Graph. Updates are unconditional
-/// PATCHes (Graph offers no If-Match on delegated events), so concurrent
-/// remote edits resolve last-writer-wins; the next pull reconciles the row.
-async fn push_dirty(db: &Db, token: &str, account_id: i64) -> Result<bool> {
-    let rows = db
-        .read(move |conn| repo::calendar::dirty_rows(conn, account_id))
-        .await?;
+/// Push the changes routed to this connection via Graph. Updates are
+/// unconditional PATCHes (Graph offers no If-Match on delegated events), so
+/// concurrent remote edits resolve last-writer-wins; the next pull
+/// reconciles the row.
+async fn push_routed(db: &Db, owner: Owner, token: &str, pushes: &[PendingPush]) -> Result<bool> {
     let mut any = false;
-    for row in rows {
-        match push_row(db, token, account_id, &row).await {
+    for push in pushes {
+        match push_row(db, owner, token, push).await {
             Ok(()) => any = true,
-            Err(CoreError::NeedsReauth) => return Err(CoreError::NeedsReauth),
-            Err(e) => tracing::warn!("graph push of event {} failed: {e}", row.event.id),
+            Err(error @ (CoreError::NeedsReauth | CoreError::Offline)) => return Err(error),
+            Err(e) => tracing::warn!("graph push of event {} failed: {e}", push.row.event.id),
         }
     }
     Ok(any)
 }
 
-async fn push_row(db: &Db, token: &str, account_id: i64, row: &SyncRow) -> Result<()> {
+async fn push_row(db: &Db, owner: Owner, token: &str, push: &PendingPush) -> Result<()> {
+    let row = &push.row;
     let event_id = row.event.id;
     if row.deleted {
         if let Some(href) = &row.caldav_href {
-            graph::delete_calendar_event(token, href).await?;
+            graph::delete_calendar_event(owner, token, href).await?;
         }
         db.write(move |conn| repo::calendar::hard_delete(conn, event_id))
             .await?;
@@ -113,47 +96,25 @@ async fn push_row(db: &Db, token: &str, account_id: i64, row: &SyncRow) -> Resul
 
     let subject = row.event.summary.clone().unwrap_or_default();
     let ev = graph_event(&subject, &row.event);
-    match &row.caldav_href {
+    let calendar_id = push.calendar.id;
+    let id = match &row.caldav_href {
         Some(href) => {
-            graph::update_calendar_event(token, href, &ev).await?;
-            let calendar_id = match row.event.calendar_id {
-                Some(id) => id,
-                None => return Err(CoreError::CalDav("synced event without calendar".into())),
-            };
-            let href = href.clone();
-            db.write(move |conn| {
-                repo::calendar::clear_dirty_set_etag(conn, event_id, calendar_id, &href, None, "")
-            })
-            .await?;
+            graph::update_calendar_event(owner, token, href, &ev).await?;
+            href.clone()
         }
         None => {
-            // Prefer the event's chosen calendar; fall back to the account's
-            // default when none was chosen or it vanished/was disabled.
-            let mut target = None;
-            if let Some(cal_id) = row.event.calendar_id {
-                target = db
-                    .read(move |conn| repo::caldav::get_calendar(conn, cal_id))
-                    .await?
-                    .filter(|c| c.enabled && !c.read_only);
-            }
-            let default = match target {
-                Some(c) => c,
-                None => db
-                    .read(move |conn| repo::caldav::default_calendar(conn, account_id))
-                    .await?
-                    .ok_or_else(|| CoreError::CalDav("no calendar to write to".into()))?,
-            };
-            let id = graph::create_calendar_event(token, Some(&default.url), &ev).await?;
+            let id =
+                graph::create_calendar_event(owner, token, Some(&push.calendar.url), &ev).await?;
             if id.is_empty() {
                 return Err(CoreError::Other("graph create returned no event id".into()));
             }
-            let calendar_id = default.id;
-            db.write(move |conn| {
-                repo::calendar::clear_dirty_set_etag(conn, event_id, calendar_id, &id, None, "")
-            })
-            .await?;
+            id
         }
-    }
+    };
+    db.write(move |conn| {
+        repo::calendar::clear_dirty_set_etag(conn, event_id, calendar_id, &id, None, "")
+    })
+    .await?;
     Ok(())
 }
 
@@ -229,7 +190,7 @@ async fn sync_calendar(
                 "graph delta repeated a pagination link".into(),
             ));
         }
-        let Some(page) = graph::delta_page(token, &url).await? else {
+        let Some(page) = graph::delta_page(Owner::Account(account_id), token, &url).await? else {
             // 410 Gone: the delta token expired, re-anchor the window once.
             if restarted {
                 return Err(CoreError::CalDav("graph delta restarted twice".into()));
@@ -270,7 +231,17 @@ async fn sync_calendar(
                             });
                         }
                         if let Some(master) = &ev.series_master_id {
-                            repo::calendar::set_series_master(&tx, calendar_id, &ev.id, master)?;
+                            let series = ev
+                                .ical_uid
+                                .as_deref()
+                                .map_or_else(|| master.clone(), series_uid);
+                            repo::calendar::set_series_master(
+                                &tx,
+                                calendar_id,
+                                &ev.id,
+                                master,
+                                &series,
+                            )?;
                         }
                     }
                     tx.commit()?;
@@ -315,13 +286,75 @@ async fn sync_calendar(
     Ok((changed_any, new_events))
 }
 
+/// The class id every Exchange meeting's GlobalObjectId starts with
+/// (MS-OXOCAL 2.2.1.27).
+const GLOBAL_OBJECT_ID_CLASS: [u8; 16] = [
+    0x04, 0x00, 0x00, 0x00, 0x82, 0x00, 0xE0, 0x00, 0x74, 0xC5, 0xB7, 0x10, 0x1A, 0x82, 0xE0, 0x08,
+];
+
+/// The iCalendar UID a meeting got from outside Exchange, when `ical_uid`
+/// is the hex form of the GlobalObjectId Exchange keeps it in. After the
+/// class id, a date, a creation time and eight reserved bytes come the
+/// data's length and the data, which for such a UID is "vCal-Uid", then
+/// 01 00 00 00, then the UID (MS-OXCICAL 2.1.3.1.1.20.26). A meeting made in
+/// Exchange has no such data: its hex id is its UID.
+fn third_party_uid(ical_uid: &str) -> Option<String> {
+    if ical_uid.len() < 80 || !ical_uid.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = (0..ical_uid.len())
+        .step_by(2)
+        .map(|at| {
+            ical_uid
+                .get(at..at + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    if bytes.get(..16)? != GLOBAL_OBJECT_ID_CLASS {
+        return None;
+    }
+    let size = u32::from_le_bytes(bytes.get(36..40)?.try_into().ok()?) as usize;
+    let data = bytes.get(40..40usize.checked_add(size)?)?;
+    let uid = data.strip_prefix(b"vCal-Uid\x01\x00\x00\x00")?;
+    let uid = std::str::from_utf8(uid).ok()?.trim_end_matches('\0');
+    (!uid.is_empty()).then(|| uid.to_string())
+}
+
+/// The UID of the series an occurrence's iCalUId belongs to: the UID its
+/// invitation carried, or, for a meeting made in Exchange, Exchange's id for
+/// the series, which is the occurrence's with its date left out
+/// (PidLidCleanGlobalObjectId, MS-OXOCAL 2.2.1.28).
+fn series_uid(ical_uid: &str) -> String {
+    if let Some(uid) = third_party_uid(ical_uid) {
+        return uid;
+    }
+    let is_object_id = ical_uid.len() >= 80
+        && ical_uid.is_ascii()
+        && ical_uid[..32].eq_ignore_ascii_case(&hex(&GLOBAL_OBJECT_ID_CLASS));
+    if !is_object_id {
+        return ical_uid.to_string();
+    }
+    // Bytes 16 to 19 hold the occurrence's date.
+    format!("{}00000000{}", &ical_uid[..32], &ical_uid[40..]).to_ascii_uppercase()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
 /// Map a Graph delta event onto the shared calendar row shape. Occurrences
 /// and exceptions of a series all share one iCalUId, so their local uid is
 /// the (unique) Graph id instead - only single instances keep the iCalUId,
 /// which lets the row adopt an earlier mail-invite copy of the same event.
+/// A meeting from outside Exchange is known by the UID its invitation
+/// carried, which Exchange keeps inside its own id.
 fn ics_event(ev: &graph::DeltaEvent) -> IcsEvent {
     let uid = match ev.event_type.as_deref() {
-        Some("singleInstance") | None => ev.ical_uid.clone().unwrap_or_else(|| ev.id.clone()),
+        Some("singleInstance") | None => ev
+            .ical_uid
+            .clone()
+            .map(|uid| third_party_uid(&uid).unwrap_or(uid))
+            .unwrap_or_else(|| ev.id.clone()),
         _ => ev.id.clone(),
     };
     IcsEvent {
@@ -330,6 +363,8 @@ fn ics_event(ev: &graph::DeltaEvent) -> IcsEvent {
         summary: ev.subject.clone(),
         location: ev.location.clone(),
         organizer: ev.organizer_email.clone(),
+        organizer_name: None,
+        dtstamp_ms: None,
         description: ev.body_preview.clone(),
         attendees: ev
             .attendees
@@ -338,6 +373,7 @@ fn ics_event(ev: &graph::DeltaEvent) -> IcsEvent {
                 email: email.clone(),
                 name: name.clone(),
                 partstat: partstat.clone(),
+                ..Default::default()
             })
             .collect(),
         join_url: ev.join_url.clone(),
@@ -356,5 +392,67 @@ fn ics_event(ev: &graph::DeltaEvent) -> IcsEvent {
             }
             .to_string(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A GlobalObjectId as Exchange builds it, in hex, around `data`.
+    fn global_object_id(data: &[u8]) -> String {
+        occurrence_object_id([0; 4], data)
+    }
+
+    /// The same for one occurrence: `date` is its year (two bytes), month
+    /// and day.
+    fn occurrence_object_id(date: [u8; 4], data: &[u8]) -> String {
+        let mut bytes = GLOBAL_OBJECT_ID_CLASS.to_vec();
+        bytes.extend(date);
+        bytes.extend([0x10, 0x8D, 0x2B, 0x33, 0x45, 0x67, 0xDC, 0x01]); // creation time
+        bytes.extend([0; 8]);
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+    }
+
+    #[test]
+    fn a_meeting_from_outside_exchange_keeps_its_own_uid() {
+        let mut data = b"vCal-Uid\x01\x00\x00\x00".to_vec();
+        data.extend(b"review-1@example.com\0");
+        let hex = global_object_id(&data);
+        assert_eq!(
+            third_party_uid(&hex).as_deref(),
+            Some("review-1@example.com")
+        );
+        assert_eq!(
+            third_party_uid(&hex.to_ascii_lowercase()).as_deref(),
+            Some("review-1@example.com")
+        );
+
+        // A meeting made in Exchange, and anything else, keeps its iCalUId.
+        let native = global_object_id(&[0x3A, 0x9F, 0x01, 0xC4, 0x77, 0x0E, 0x5B, 0x12]);
+        assert_eq!(third_party_uid(&native), None);
+        assert_eq!(third_party_uid("review-1@example.com"), None);
+        assert_eq!(third_party_uid(&hex[..hex.len() - 4]), None, "cut short");
+    }
+
+    #[test]
+    fn an_occurrence_belongs_to_the_series_its_invitation_named() {
+        let november_16 = [0x07, 0xEA, 0x0B, 0x10];
+        let mut data = b"vCal-Uid\x01\x00\x00\x00".to_vec();
+        data.extend(b"weekly@example.com\0");
+        assert_eq!(
+            series_uid(&occurrence_object_id(november_16, &data)),
+            "weekly@example.com"
+        );
+
+        // A series made in Exchange is its occurrences' id without the date.
+        let native = [0x3A, 0x9F, 0x01, 0xC4, 0x77, 0x0E, 0x5B, 0x12];
+        assert_eq!(
+            series_uid(&occurrence_object_id(november_16, &native).to_ascii_lowercase()),
+            global_object_id(&native)
+        );
+        assert_eq!(series_uid("weekly@example.com"), "weekly@example.com");
     }
 }
