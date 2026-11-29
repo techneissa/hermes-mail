@@ -28,7 +28,7 @@ A Rust mail engine under a native SwiftUI app.
 | --- | --- | --- |
 | **Accounts** | iCloud, Gmail and other IMAP accounts with app passwords | Live mail, notifications, Outlook sign-in, per-account fetch rules |
 | **Reading** | Locked-down reader with inline images | Conversation view, sender logos, dark-mode mail, sign-in codes |
-| **Clearing mail** | | Triage with undo and redo, search as you type, tags, colour flags that match Apple Mail, rules |
+| **Clearing mail** | | Triage with undo and redo, search as you type, tags, colour flags that sync across your Mac mail apps, rules |
 | **Writing** | Plain-text compose | Formatting, drafts, undo send, send later, signatures |
 | **Getting around** | Sidebar with all-accounts mailboxes | A shortcut for every action, tabs, a command palette |
 | **AI** | | Summaries, questions about your mail and drafts, from the model you choose; off by default |

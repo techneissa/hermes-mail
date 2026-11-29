@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The message list with inboxed's date column: one big day number per day,
+/// The message list with a date column: one big day number per day,
 /// with "Today", "Yesterday" or the weekday under it, beside that day's mail.
 struct MessageListView: View {
     @Environment(MailStore.self) private var store
