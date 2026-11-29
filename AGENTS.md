@@ -1,6 +1,6 @@
 # Hermes Mail
 
-A macOS email client, built first for techneissa's own use: a Rust mail engine (Flectar Mail's core, vendored) under a SwiftUI app. iCloud, Gmail, Outlook.com and other IMAP accounts; AI features later (local models through Ollama or LM Studio, or an API). iOS and iPadOS may follow: keep the Rust core and `crates/hermes-ffi` platform-neutral and put AppKit-only code behind its own type.
+A mail client for Mac, iPad and iPhone, built first for techneissa's own use: one SwiftUI app on a Rust mail engine (Flectar Mail's core, vendored). iCloud, Gmail, Outlook.com and other IMAP accounts; AI features later (on-device, local models through Ollama or LM Studio, or an API). Keep the Rust core and `crates/hermes-ffi` platform-neutral; AppKit-only and UIKit-only code sits behind its own types. Swift sees the engine only through the bridge, so any engine part can later be replaced without touching the app.
 
 Work is tracked as one issue per feature area per phase, with that area's checklist; each phase is a GitHub milestone.
 
