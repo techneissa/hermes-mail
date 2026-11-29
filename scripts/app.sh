@@ -37,7 +37,7 @@ ui_step 1 "Build Rust bridge ($PROFILE)"
 # packaged builds). Cargo treats a missing watched file as changed, so without
 # one every build recompiles the engine; an empty file keeps rebuilds no-ops.
 [[ -e "$ROOT/.env" ]] || : > "$ROOT/.env"
-ui_run cargo build -p hermes-ffi "${CARGO_FLAGS[@]}"
+ui_run cargo build -p hermes-ffi ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
 ui_run cargo build -p uniffi-bindgen
 ui_step_done
 
