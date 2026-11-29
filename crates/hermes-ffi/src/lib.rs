@@ -170,10 +170,7 @@ impl HermesCore {
         self.core.cancel_oauth();
     }
 
-    pub async fn list_folders(
-        &self,
-        account_id: Option<i64>,
-    ) -> Result<Vec<Folder>, HermesError> {
+    pub async fn list_folders(&self, account_id: Option<i64>) -> Result<Vec<Folder>, HermesError> {
         let core = self.core.clone();
         let folders = on_runtime(async move { core.list_folders(account_id).await }).await?;
         Ok(folders.into_iter().map(Into::into).collect())
@@ -250,9 +247,9 @@ impl HermesCore {
                             ))
                         })?
                         .collect::<rusqlite::Result<Vec<_>>>()?;
-                    Ok(rows.into_iter().find(|(_, cid, _)| {
-                        flectar_mail_core::mime::normalize_cid(cid) == wanted
-                    }))
+                    Ok(rows
+                        .into_iter()
+                        .find(|(_, cid, _)| flectar_mail_core::mime::normalize_cid(cid) == wanted))
                 })
                 .await?;
             let Some((attachment_id, _, mime)) = found else {

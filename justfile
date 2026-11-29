@@ -17,6 +17,7 @@ install:
 
 # The bridge's tests
 test:
+    @[ -e .env ] || : > .env  # see scripts/app.sh: keeps engine rebuilds no-ops
     scripts/ui-run.sh cargo test -p hermes-ffi
 
 # Remove build output (keeps .signing/)

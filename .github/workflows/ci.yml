@@ -1,0 +1,91 @@
+# CI for every pull request and every push to main.
+# A pull request runs only the jobs its files can affect (scripts/ci/scope.sh);
+# a push to main runs everything. `ci-ok` is the one check to require.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; main runs every commit.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental caches are large and useless on a fresh machine.
+  CARGO_INCREMENTAL: "0"
+  NO_LIVE: "1"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      app: ${{ steps.scope.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: scope
+        run: scripts/ci/scope.sh "${{ github.event.pull_request.base.sha }}" | tee -a "$GITHUB_OUTPUT"
+
+  # The bridge: format, lint and tests. Runs on macOS because the bridge's
+  # Keychain store uses Apple's Security framework.
+  rust:
+    needs: scope
+    if: needs.scope.outputs.rust == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup show active-toolchain && rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          # Only main writes the cache; pull requests read it, so they never evict it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The engine's build script watches a repo-root .env; without one, Cargo
+      # recompiles the engine on every build (see scripts/app.sh).
+      - run: touch .env
+      - run: cargo fmt -p hermes-ffi -p uniffi-bindgen --check
+      - run: cargo clippy -p hermes-ffi -p uniffi-bindgen --all-targets -- -D warnings
+      - run: cargo test -p hermes-ffi
+
+  # The app: Rust bridge, Swift bindings and the Xcode build, unsigned.
+  app:
+    needs: scope
+    if: needs.scope.outputs.app == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: brew install xcodegen
+      - run: xcodebuild -version
+      - run: HERMES_SIGN=none scripts/app.sh build debug
+
+  # The single check for branch rules: fails when any job failed or was
+  # cancelled, passes when every job passed or had nothing to do.
+  ci-ok:
+    if: always()
+    needs: [scope, rust, app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: |
+          results='${{ toJSON(needs.*.result) }}'
+          echo "$results"
+          if echo "$results" | grep -qE '"(failure|cancelled)"'; then exit 1; fi

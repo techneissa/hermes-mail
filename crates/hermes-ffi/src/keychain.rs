@@ -36,8 +36,7 @@ impl KeychainStore {
     }
 
     fn entry(&self, account_id: i64, slot: Slot) -> Result<keyring::Entry> {
-        keyring::Entry::new(&self.service, &format!("{account_id}:{}", slot.key()))
-            .map_err(map_err)
+        keyring::Entry::new(&self.service, &format!("{account_id}:{}", slot.key())).map_err(map_err)
     }
 }
 
@@ -61,7 +60,9 @@ impl CredentialStore for KeychainStore {
     }
 
     fn load(&self, account_id: i64, slot: Slot) -> Result<String> {
-        self.entry(account_id, slot)?.get_password().map_err(map_err)
+        self.entry(account_id, slot)?
+            .get_password()
+            .map_err(map_err)
     }
 
     fn delete(&self, account_id: i64, slot: Slot) -> Result<()> {

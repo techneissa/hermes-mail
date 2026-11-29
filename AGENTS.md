@@ -25,6 +25,10 @@ Work is tracked as one issue per feature area per phase, with that area's checkl
 | `just run-test` | Debug app on a throwaway profile against `just dev-mail` |
 | `just clean` | Remove build output |
 
+Build times on an Apple silicon Mac (measured): cold debug build about 2 min; rebuild with no change, or one Swift file changed, 3 s; a bridge change 5 s debug, 35 s release. A rebuild with nothing changed must stay a no-op: `scripts/app.sh` keeps an empty `.env` at the root (the engine's build script watches it, and Cargo rebuilds the engine when a watched file is missing), copies bindings only when they changed, and regenerates the Xcode project only when its spec or file list changed.
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`, on macOS 26: `rust` (format, clippy with warnings as errors, and the bridge's tests) and `app` (an unsigned debug build, `HERMES_SIGN=none`). A pull request runs only the jobs its files can affect (`scripts/ci/scope.sh`); notes-only changes run none. `ci-ok` is the one check that sums up a run. Only `main` writes the build caches. Actions are pinned to commits and updated monthly by Dependabot.
+
 Output goes through `scripts/lib/cli-ui.sh`; `NO_COLOR=1` and `NO_LIVE=1` for logs. `scripts/app.sh` signs with the first Apple Development certificate in the keychain (`HERMES_SIGN_IDENTITY` picks another), else a self-signed identity kept in `.signing/`. Keychain "Always Allow" survives rebuilds only with the team-ID certificate.
 
 Test profile: `HERMES_PROFILE_DIR` moves the store and the Keychain service (`<bundle id>.profile.<dir name>`); debug builds in a profile also read `HERMES_DEV_ACCOUNT`. `FLECTAR_MAIL_TLS_INSECURE=1` accepts the test server's self-signed certificate, in debug builds only; set it only for that server.
