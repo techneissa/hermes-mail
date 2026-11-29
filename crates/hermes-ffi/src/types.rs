@@ -269,7 +269,11 @@ impl From<models::ThreadSummary> for MessageRow {
 
 /// The first participant who is not the account or one of its aliases; the
 /// first participant in a thread with only yourself.
-fn pick_sender(participants: &[models::Address], account_email: &str, aliases: &[String]) -> Person {
+fn pick_sender(
+    participants: &[models::Address],
+    account_email: &str,
+    aliases: &[String],
+) -> Person {
     let own = |email: &str| {
         account_email.eq_ignore_ascii_case(email)
             || aliases.iter().any(|a| a.eq_ignore_ascii_case(email))
@@ -460,7 +464,12 @@ mod tests {
                 email: (*e).into(),
             })
             .collect();
-        pick_sender(&participants, "me@example.com", &["alias@example.com".into()]).email
+        pick_sender(
+            &participants,
+            "me@example.com",
+            &["alias@example.com".into()],
+        )
+        .email
     }
 
     #[test]

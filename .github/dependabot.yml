@@ -1,0 +1,12 @@
+# Keeps the pinned GitHub Actions current: one grouped pull request a month.
+# Cargo dependencies are not here: the workspace mirrors the vendored
+# engine's upstream versions and moves with each engine update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

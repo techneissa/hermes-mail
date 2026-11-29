@@ -7,8 +7,9 @@ publish = false
 description = "UniFFI bridge between the Hermes Swift app and the vendored mail core"
 
 [lib]
-# staticlib links into the app; cdylib lets uniffi-bindgen read the metadata.
-crate-type = ["staticlib", "cdylib", "lib"]
+# staticlib links into the app, and uniffi-bindgen reads the bindings' metadata
+# from it too; lib is for the tests.
+crate-type = ["staticlib", "lib"]
 name = "hermes_ffi"
 
 [dependencies]
